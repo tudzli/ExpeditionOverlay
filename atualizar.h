@@ -132,7 +132,7 @@ static int atu_baixar(const Release *r, const wchar_t *destino) {
 static int atu_trocar(const wchar_t *exe, const wchar_t *novo, const wchar_t *velho) {
     DeleteFileW(velho);
     if (!MoveFileExW(exe, velho, MOVEFILE_REPLACE_EXISTING)) return 0;
-    if (!MoveFileExW(novo, exe, 0)) { MoveFileExW(velho, exe, 0); return 0; }
+    if (!MoveFileExW(novo, exe, MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH)) { MoveFileExW(velho, exe, 0); return 0; } // copia se o exe estiver em outro disco
     HANDLE ev = CreateEventW(NULL, TRUE, FALSE, ATU_EVENTO);
     STARTUPINFOW si = {.cb = sizeof si}; PROCESS_INFORMATION pi; int ok = 0;
     wchar_t linha[MAX_PATH + 4]; swprintf(linha, MAX_PATH + 4, L"\"%ls\"", exe);
@@ -144,9 +144,9 @@ static int atu_trocar(const wchar_t *exe, const wchar_t *novo, const wchar_t *ve
     }
     if (ev) CloseHandle(ev);
     if (!ok) { // volta o antigo mesmo que o novo tenha sumido (antivírus)
-        if (!MoveFileExW(exe, novo, MOVEFILE_REPLACE_EXISTING)) DeleteFileW(exe);
+        if (!MoveFileExW(exe, novo, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) DeleteFileW(exe);
         MoveFileExW(velho, exe, MOVEFILE_REPLACE_EXISTING); DeleteFileW(novo);
-    }
+    } else SetFileAttributesW(velho, FILE_ATTRIBUTE_HIDDEN); // o exe pode estar na área de trabalho: a sobra não aparece
     return ok;
 }
 static void atu_avisar_que_abriu(void) {

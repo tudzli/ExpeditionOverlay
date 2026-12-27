@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <stdio.h>
 static int ingles; // idioma dos textos; os nomes de runas e recompensas ficam como no jogo em inglês, que é o que o programa lê
 #define T(pt, en) (ingles ? en : pt)
@@ -87,66 +88,69 @@ static HDC foto_dc; static HBITMAP foto; static uint8_t *foto_px; static int fot
 
 static int px(float v) { return (int)(v * esc + .5f); }
 
-// ---------- pasta configs ----------
-// Ao lado do exe só fica a pasta configs: tudo o que o programa grava vai para lá.
-static char pasta_app[MAX_PATH]; // onde está o exe, com a barra no fim
-static int sem_configs; // não deu para criar ou gravar em configs
-static int existe(const char *a) { return GetFileAttributesA(a) != INVALID_FILE_ATTRIBUTES; }
-static void colar(char *d, const char *a, const char *b, const char *c) { // a + b + c, cortando no tamanho de um caminho
-    const char *p[] = {a, b, c}; int n = 0;
-    for (int i = 0; i < 3; i++) for (const char *q = p[i]; *q && n < MAX_PATH - 1; q++) d[n++] = *q;
-    d[n] = 0;
+// ---------- pasta de dados ----------
+// Tudo o que o programa grava vai para %LOCALAPPDATA%\ExpeditionOverlay, e o exe pode ficar em qualquer lugar. O programa trabalha
+// dentro dela: os nomes sem caminho (opções, preços, rumores) caem lá, mesmo que o nome do usuário do Windows tenha acento.
+static wchar_t pasta_exe[MAX_PATH], pasta_dados[MAX_PATH]; // pasta_exe com a barra no fim
+static int sem_dados; // não deu para criar ou gravar
+static void juntar_nome(wchar_t *d, const wchar_t *a, const wchar_t *b) { _snwprintf(d, MAX_PATH - 1, L"%ls%ls", a, b); d[MAX_PATH - 1] = 0; }
+static int existe(const wchar_t *a) { return GetFileAttributesW(a) != INVALID_FILE_ATTRIBUTES; }
+static int usar_pasta(const wchar_t *p) { // cria, entra e confere se dá para gravar
+    CreateDirectoryW(p, NULL);
+    if (!SetCurrentDirectoryW(p)) return 0;
+    HANDLE f = CreateFileW(L"teste.tmp", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    CloseHandle(f);
+    return 1;
 }
-// Onde fica um arquivo do programa. Se ele ainda está solto ao lado do exe (não deu para mover), continua sendo usado de lá.
-static void caminho_dado(char *d, const char *nome) {
-    char solto[MAX_PATH];
-    colar(d, pasta_app, "configs\\", nome);
-    colar(solto, pasta_app, nome, "");
-    if (!existe(d) && existe(solto)) strcpy(d, solto);
+// Copia de\nome para a pasta de dados, sem passar por cima e sem apagar a origem. 0 = havia o que copiar e não deu.
+static int trazer(const wchar_t *de, const wchar_t *nome, const wchar_t *como) {
+    wchar_t o[MAX_PATH]; juntar_nome(o, de, nome);
+    return !existe(o) || CopyFileW(o, como, TRUE) || GetLastError() == ERROR_FILE_EXISTS;
 }
-// Move um arquivo (ou pasta) solto para configs. Nunca apaga nem passa por cima: se já houver um lá, o solto vai com ".antigo".
-static void guardar_em_configs(const char *de, const char *para) {
-    char s[MAX_PATH], d[MAX_PATH], fim[16];
-    colar(s, pasta_app, de, "");
-    if (!existe(s)) return;
-    colar(d, pasta_app, "configs\\", para);
-    for (int n = 1; existe(d) && n < 100; n++) { snprintf(fim, sizeof fim, ".antigo%d", n); colar(d, pasta_app, "configs\\", para); colar(d, d, fim, ""); }
-    MoveFileExA(s, d, 0);
+static int trazer_tudo(const wchar_t *de) { // preços, rumores e os recortes das frases não reconhecidas
+    int ok = trazer(de, L"precos.txt", L"precos.txt") & trazer(de, L"rumores.txt", L"rumores.txt");
+    wchar_t busca[MAX_PATH], nome[MAX_PATH]; juntar_nome(busca, de, L"rumores\\desconhecido-*.bmp");
+    WIN32_FIND_DATAW w; HANDLE h = FindFirstFileW(busca, &w);
+    if (h == INVALID_HANDLE_VALUE) return ok;
+    CreateDirectoryW(L"rumores", NULL);
+    do { juntar_nome(nome, L"rumores\\", w.cFileName); ok &= trazer(de, nome, nome); } while (FindNextFileW(h, &w));
+    FindClose(h);
+    return ok;
 }
-static void preparar_pasta(void) { // pasta_app já preenchida
-    char a[MAX_PATH], b[MAX_PATH];
-    colar(a, pasta_app, "configs", "");
-    CreateDirectoryA(a, NULL);
-    colar(a, pasta_app, "configs\\", "teste.tmp");
-    HANDLE f = CreateFileA(a, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    sem_configs = f == INVALID_HANDLE_VALUE;
-    if (!sem_configs) {
-        CloseHandle(f);
-        guardar_em_configs("ExpeditionOverlay.ini", "ExpeditionOverlay.ini");
-        guardar_em_configs("runas.ini", "ExpeditionOverlay.ini"); // nome antigo do arquivo de opções
-        guardar_em_configs("precos.txt", "precos.txt");
-        guardar_em_configs("rumores.txt", "rumores.txt");
-        colar(a, pasta_app, "rumores", "");
-        colar(b, pasta_app, "configs\\", "rumores");
-        if (!existe(b)) guardar_em_configs("rumores", "rumores");
-        else if (existe(a)) { // as duas pastas: junta os recortes
-            colar(b, a, "\\*", "");
-            WIN32_FIND_DATAA w; HANDLE h = FindFirstFileA(b, &w);
-            if (h != INVALID_HANDLE_VALUE) {
-                do if (strcmp(w.cFileName, ".") && strcmp(w.cFileName, "..")) {
-                    colar(b, "rumores\\", w.cFileName, ""); guardar_em_configs(b, b);
-                } while (FindNextFileA(h, &w));
-                FindClose(h);
-            }
-            RemoveDirectoryA(a); // só sai se ficou vazia
-        }
-        // sobras de temporários da versão com o nome antigo
-        static const char *const sobra[] = {"runas-novo.exe", "runas-velho.exe", "precos.txt.novo"};
-        for (int i = 0; i < 3; i++) { colar(a, pasta_app, sobra[i], ""); DeleteFileA(a); }
-    }
-    caminho_dado(ini, "ExpeditionOverlay.ini");
-    colar(a, pasta_app, "runas.ini", "");
-    if (!existe(ini) && existe(a)) strcpy(ini, a); // não deu para migrar: lê as opções de onde estão
+// Uma vez: traz o que as versões anteriores gravavam ao lado do exe. Arquivos soltos (precos.txt, rumores...) só se houver ali
+// um arquivo de opções deste programa: sem isso podem ser de outra coisa. 0 = não deu para trazer as opções.
+static int migrar_pasta(void) {
+    if (GetPrivateProfileIntA("regras", "migrado", 0, ini)) return 1;
+    wchar_t cfg[MAX_PATH], a[MAX_PATH], v[8]; juntar_nome(cfg, pasta_exe, L"configs\\");
+    juntar_nome(a, cfg, L"ExpeditionOverlay.ini"); int de_cfg = existe(a);
+    juntar_nome(a, pasta_exe, L"ExpeditionOverlay.ini"); int solto = existe(a);
+    juntar_nome(a, pasta_exe, L"runas.ini"); int antigo = GetPrivateProfileStringW(L"runas", NULL, L"", v, 8, a) > 0; // nome antigo das opções
+    if (!de_cfg && !solto && !antigo) return 1;
+    int opcoes = 1, resto = 1;
+    if (de_cfg) { opcoes &= trazer(cfg, L"ExpeditionOverlay.ini", L"ExpeditionOverlay.ini"); resto &= trazer_tudo(cfg); }
+    if (solto) opcoes &= trazer(pasta_exe, L"ExpeditionOverlay.ini", L"ExpeditionOverlay.ini");
+    if (antigo) opcoes &= trazer(pasta_exe, L"runas.ini", L"ExpeditionOverlay.ini");
+    if (solto || antigo) resto &= trazer_tudo(pasta_exe);
+    if (opcoes && resto) WritePrivateProfileStringA("regras", "migrado", "1", ini); // senão tenta de novo na próxima
+    return opcoes;
+}
+static void preparar_pasta(void) {
+    GetModuleFileNameW(NULL, pasta_exe, MAX_PATH - 40);
+    wchar_t *b = wcsrchr(pasta_exe, L'\\'); if (b) b[1] = 0;
+    wchar_t base[MAX_PATH]; DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH - 60);
+    if ((!n || n >= MAX_PATH - 60) && SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, base)) base[0] = 0;
+    strcpy(ini, ".\\ExpeditionOverlay.ini"); // com ".\\", senão o Windows procura na pasta dele
+    int ok = 0;
+    if (base[0]) { juntar_nome(pasta_dados, base, L"\\ExpeditionOverlay"); ok = usar_pasta(pasta_dados) && migrar_pasta(); }
+    if (!ok) { juntar_nome(pasta_dados, pasta_exe, L"configs"); ok = usar_pasta(pasta_dados); } // como antes, ao lado do exe; nada se perde
+    sem_dados = !ok;
+}
+// Sobras de uma atualização: o exe anterior só pode ser apagado depois que ele fecha.
+static void limpar_sobras(void) {
+    static const wchar_t *const nome[] = {L"ExpeditionOverlay-velho.exe", L"configs\\ExpeditionOverlay-velho.exe", L"configs\\ExpeditionOverlay-novo.exe"}; // as de configs\ são da 1.0.1
+    wchar_t a[MAX_PATH];
+    for (int i = 0; i < 3; i++) { juntar_nome(a, pasta_exe, nome[i]); DeleteFileW(a); }
 }
 
 // ---------- categorias ----------
@@ -157,7 +161,6 @@ static void aplicar_listas(void) {
 static void aplicar_filtro(void) { regras.div_min = .999f * filtro * taxa(moeda) / taxa(DIVINE); } // .999: 1 divine bruta passa num filtro de 1 divine em qualquer moeda
 static void salvar(void) {
     char t[1024];
-    colar(t, pasta_app, "configs", ""); CreateDirectoryA(t, NULL); // caso a pasta tenha sido apagada com o programa aberto
     for (int c = 0; c < N_CATEGORIAS; c++) {
         t[0] = 0;
         for (int i = 0; i < tam[c]; i++) { if (i) strcat(t, ","); strcat(t, nome_runa[lista[c][i]]); }
@@ -214,7 +217,7 @@ static void carregar(void) {
     GetPrivateProfileStringA("precos", "moeda", "div", t, sizeof t, ini);
     moeda = !_stricmp(t, "ex") ? EXALTED : !_stricmp(t, "chaos") ? CHAOS : DIVINE;
     GetPrivateProfileStringA("precos", "liga", "Conquerors of Wraeclast", liga, sizeof liga, ini);
-    caminho_dado(arq_precos, "precos.txt");
+    strcpy(arq_precos, "precos.txt"); // na pasta de dados
     carregar_precos();
     aplicar_filtro();
     usa_liquid = GetPrivateProfileIntA("regras", "liquid", 0, ini);
@@ -1041,7 +1044,7 @@ static const wchar_t *nome(int r) { static wchar_t n[4][24]; static int i; i = (
 enum { RUNAS = 1, OPCOES }; // config
 enum { LARG = 340, LARG_CONF = 560, TOPO = 32, AVISO = 58, CHIP_L = 78, CHIP_A = 22, RUNA_A = 23 };
 static int largura(void) { return config == RUNAS ? LARG_CONF : LARG; }
-#define VERSAO L"1.0.1" // o número da versão fica só aqui
+#define VERSAO L"1.0.2" // o número da versão fica só aqui
 // Atualização pelo GitHub: procura ao abrir e pelo botão; baixar e trocar o exe, só pelo clique em Atualizar.
 #include "atualizar.h"
 enum { SEM_ATUALIZACAO, NA_MAIS_NOVA, HA_VERSAO_NOVA, NAO_VERIFICOU };
@@ -1079,7 +1082,7 @@ enum { COL_L = (LARG_CONF - 16 - 4 * 6) / 5 };
 static RECT runa_config(int c, int i) { return caixa(8 + c * (COL_L + 6), base_config() + 44 + i * (RUNA_A + 2), COL_L, RUNA_A); }
 static int altura(void) {
     if (!config) return tamanho == INTEIRO ? base_config() - 2 : base_config();
-    if (config == OPCOES) return (int[]){254, 240, 290, 162}[aba] + (aba == ABA_PROGRAMA && atualizacao ? 46 : 0);
+    if (config == OPCOES) return (int[]){254, 240, 290, 194}[aba] + (aba == ABA_PROGRAMA && atualizacao ? 48 : 0);
     int m = 0;
     for (int c = 0; c < N_CATEGORIAS; c++) if (tam[c] > m) m = tam[c];
     return base_config() + 44 + (m + 1) * (RUNA_A + 2) + 6;
@@ -1090,6 +1093,7 @@ static RECT botao_zerar(void) { return caixa(largura() - 100, TOPO + AVISO - 2, 
 static RECT botao_aba(int i) { return caixa(8 + i * 82, TOPO + 2, 78, 26); }
 static RECT botao_idioma(int i) { return caixa(10 + i * 162, 92, 158, 24); } // português, inglês
 static RECT botao_versao(void) { return caixa(172, 130, 158, 24); } // procurar ou instalar atualização
+static RECT botao_pasta(void) { return caixa(10, atualizacao ? 204 : 156, 320, 24); } // abrir a pasta de dados
 static RECT botao_faixa(void) { return caixa(largura() - 108, TOPO + 4, 98, 24); } // Atualizar, na faixa do Refúgio
 static RECT botao_preco(void) { return caixa(largura() - 108, TOPO + 4 + faixa_versao(), 98, 24); }
 static RECT opcao(int i) { // etiquetas, runas na etiqueta, atualizar preços, moeda, tipo de rota, medir, rumores
@@ -1529,11 +1533,10 @@ static void atualizar_programa(HWND h) {
     atu_falhou = 0;
     if (em_segundo_plano(tarefa_baixar, h)) atu_ocupado = 2; else atu_falhou = 1;
 }
-static void nomes_da_troca(void) {
+static void nomes_da_troca(void) { // o download vai para a pasta de dados; o exe anterior só pode ser renomeado dentro do mesmo disco
     GetModuleFileNameW(NULL, atu_exe, MAX_PATH - 40);
-    wchar_t *b = wcsrchr(atu_exe, L'\\'); int n = b ? (int)(b + 1 - atu_exe) : 0;
-    swprintf(atu_novo, MAX_PATH, L"%.*lsconfigs\\ExpeditionOverlay-novo.exe", n, atu_exe);
-    swprintf(atu_velho, MAX_PATH, L"%.*lsconfigs\\ExpeditionOverlay-velho.exe", n, atu_exe);
+    juntar_nome(atu_novo, pasta_dados, L"\\ExpeditionOverlay-novo.exe");
+    juntar_nome(atu_velho, pasta_exe, L"ExpeditionOverlay-velho.exe");
 }
 // O download conferiu: troca o exe e abre o novo. Se o jogador já saiu do Refúgio ou algo falhar, fica tudo como estava.
 static void instalar_versao(HWND h, int baixou) {
@@ -1591,7 +1594,7 @@ static void desenhar_opcoes(HDC dc) {
         ROTULO(186, 216, T(L"Rumores no Atlas", L"Atlas rumours"), BRANCO);
         bloco(dc, opcao(6), usar_rumores ? T(L"Ligado", L"On") : T(L"Desligado", L"Off"), usar_rumores ? VERDE : APAGADA, usar_rumores ? 0 : BRANCO, DT_CENTER);
         DICA(214, T(L"Nota de cada frase. Notas: exphelper.net", L"Grades each line. Grades: exphelper.net"), FRACO);
-        DICA(232, T(L"Lista: configs\\rumores.txt", L"List: configs\\rumores.txt"), FRACO);
+        DICA(232, T(L"Lista: rumores.txt, na pasta de dados", L"List: rumores.txt, in the data folder"), FRACO);
     } else if (aba == ABA_PRECOS) {
         int pode = pode_atualizar();
         ROTULO(70, 216, T(L"Mostrar valores em", L"Show values in"), BRANCO);
@@ -1634,6 +1637,7 @@ static void desenhar_opcoes(HDC dc) {
             else DICA(158, T(L"Não consegui verificar agora", L"Could not check right now"), FRACO);
             DICA(180, T(L"Também procura sozinho toda vez que abre", L"Also checks by itself every time it opens"), FRACO);
         }
+        bloco(dc, botao_pasta(), T(L"Abrir pasta de dados", L"Open data folder"), APAGADA, BRANCO, DT_CENTER);
     }
 #undef ROTULO
 #undef DICA
@@ -1965,6 +1969,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_TIMER:
         if (w != T_AREA && escondido()) return 0;
         if (w == T_AREA) {
+            static int limpezas; if (limpezas < 10) { limpezas++; limpar_sobras(); }
             if (!IsWindow(jogo)) { jogo = FindWindowW(NULL, L"Path of Exile 2"); aberto = 0; }
             if (jogo) { ajustar_tela(); ler_area(); }
             ajustar_ritmo(h);
@@ -2026,7 +2031,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_LBUTTONDOWN: {
-        RECT x = botao(0), o = botao(1), g = botao(2), z = botao_zerar(), o0 = opcao(0), o1 = opcao(1), o2 = opcao(2), o3 = opcao(3), o4 = opcao(4), o5 = opcao(5), o6 = opcao(6), r0 = botao_rota(0), r1 = botao_rota(1), rd = botao_det(), rp = botao_preco(), rf = botao_faixa(), rv = botao_versao(), i0 = botao_idioma(0), i1 = botao_idioma(1); int passo_i = -1, passo_m = 0;
+        RECT x = botao(0), o = botao(1), g = botao(2), z = botao_zerar(), o0 = opcao(0), o1 = opcao(1), o2 = opcao(2), o3 = opcao(3), o4 = opcao(4), o5 = opcao(5), o6 = opcao(6), r0 = botao_rota(0), r1 = botao_rota(1), rd = botao_det(), rp = botao_preco(), rf = botao_faixa(), rv = botao_versao(), rd_ = botao_pasta(), i0 = botao_idioma(0), i1 = botao_idioma(1); int passo_i = -1, passo_m = 0;
         for (int i = 0; i < 4; i++) for (int k = 0; k < 2; k++) { RECT b = botao_passo(i, k); if (config == OPCOES && PtInRect(&b, p)) { passo_i = i; passo_m = k; } }
         if (PtInRect(&x, p)) { DestroyWindow(h); return 0; }
         for (int i = INTEIRO; i <= MINIMO; i++) { RECT b = botao_tamanho(i); if (PtInRect(&b, p)) { mudar_tamanho(i); return 0; } }
@@ -2036,6 +2041,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (config == OPCOES && na_ilha && PtInRect(&o5, p)) { med_raio = med_corda = 0; medir_ate = GetTickCount() + 20000; wcscpy(med_texto, T(L"Pegue o explosivo e aponte longe do detonador", L"Hold an explosive and aim far from the Detonator")); SetTimer(h, T_MEDIR, 500, NULL); }
         else if (config == OPCOES && aba == ABA_PROGRAMA && (PtInRect(&i0, p) || PtInRect(&i1, p))) { ingles = PtInRect(&i1, p) != 0; med_texto[0] = recado[0] = 0; repintar_rota(); mostrar_etiquetas(); InvalidateRect(avisos, NULL, FALSE); InvalidateRect(janela_rumor, NULL, FALSE); salvar(); }
         else if (painel_a_vista && faixa_versao() && PtInRect(&rf, p)) atualizar_programa(h);
+        else if (config == OPCOES && aba == ABA_PROGRAMA && PtInRect(&rd_, p)) ShellExecuteW(NULL, L"open", pasta_dados, NULL, NULL, SW_SHOWNORMAL);
         else if (config == OPCOES && aba == ABA_PROGRAMA && atualizacao && PtInRect(&rv, p)) { if (atualizacao == HA_VERSAO_NOVA) atualizar_programa(h); else procurar_versao(h); }
         else if (painel_a_vista && refugio() && PtInRect(&rp, p)) { if (pode_atualizar()) baixar_precos(tela); }
         else if (PtInRect(&g, p)) config = config == RUNAS ? 0 : RUNAS;
@@ -2114,11 +2120,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE ant, LPSTR cmd, int mostrar) {
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
     SetProcessDPIAware();
     HDC d = GetDC(NULL); esc = GetDeviceCaps(d, LOGPIXELSX) / 96.f; ReleaseDC(NULL, d);
-    GetModuleFileNameA(NULL, pasta_app, MAX_PATH - 40);
-    char *b = strrchr(pasta_app, '\\'); if (b) b[1] = 0;
     preparar_pasta();
     nomes_da_troca(); DeleteFileW(atu_novo); // download que não chegou a ser usado
-    DeleteFileW(atu_velho); // sobra de uma troca feita com o programa aberto
+    limpar_sobras(); // de uma troca feita com o programa aberto
     criar_fontes();
     migrar_idioma();
     char idioma[4]; GetPrivateProfileStringA("regras", "idioma", "en", idioma, sizeof idioma, ini); ingles = _stricmp(idioma, "pt") != 0;
@@ -2161,9 +2165,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE ant, LPSTR cmd, int mostrar) {
     NOTIFYICONDATAW ic = {.cbSize = sizeof ic, .hWnd = tela, .uID = 1, .uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP, .uCallbackMessage = M_BANDEJA,
                           .hIcon = LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0)};
     wcscpy(ic.szTip, T(L"ExpeditionOverlay: clique para mostrar ou abrir as listas", L"ExpeditionOverlay: click to show or open the lists"));
-    if (sem_configs) { // um aviso no canto da tela, sem travar nada
+    if (sem_dados) { // um aviso no canto da tela, sem travar nada
         ic.uFlags |= NIF_INFO; ic.dwInfoFlags = NIIF_WARNING; wcscpy(ic.szInfoTitle, L"ExpeditionOverlay");
-        wcscpy(ic.szInfo, T(L"Não consegui gravar na pasta configs: as opções podem não ser salvas.", L"Cannot write to the configs folder: settings may not be saved."));
+        wcscpy(ic.szInfo, T(L"Não consegui gravar na pasta de dados: as opções podem não ser salvas.", L"Cannot write to the data folder: settings may not be saved."));
     }
     Shell_NotifyIconW(NIM_ADD, &ic);
     SetTimer(tela, T_AREA, 1000, NULL);

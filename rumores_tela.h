@@ -9,7 +9,7 @@ static HDC ru_dc; static HBITMAP ru_bmp; static uint8_t *ru_px; static int ru_w,
 static Rumores ru_visto; static Rumor ru_itens[RU_LISTA]; static int ru_n;
 static float ru_s = 1;
 
-static void ru_arquivo(char *nome, const char *fim) { caminho_dado(nome, fim); } // na pasta configs, como as opções
+static void ru_arquivo(char *nome, const char *fim) { strcpy(nome, fim); } // sem caminho: cai na pasta de dados, como as opções
 static void ru_carregar_lista(void) { // relida toda vez que a janelinha aparece: a edição vale sem reabrir
     static char t[8192]; char nome[MAX_PATH];
     ru_n = 0; ru_lista(RU_PADRAO, ru_itens, &ru_n);
@@ -53,7 +53,7 @@ static int ru_mesmo(const char *nome, const uint8_t *tela) {
     Imagem im = {b, inf.biWidth, -inf.biHeight, inf.biWidth * 4};
     return ru_escrita(&im, inf.biWidth / 280.f, 140, 20.f - DESLOC[0], 0, outra, &l) && ru_ncc(outra, tela, RU_W * RU_H) > .8f;
 }
-// Frase sem modelo: guarda o recorte em rumores\ para o usuário mandar. Só depois de duas leituras iguais, e uma vez só.
+// Frase sem modelo: guarda o recorte em rumores\ (na pasta de dados) para o usuário mandar. Só depois de duas leituras iguais, e uma vez só.
 static void ru_guardar(int i) {
     enum { MAX_REC = 30 };
     static uint8_t antes[RU_MAX][RU_W * RU_H], feito[RU_MAX][RU_W * RU_H], agora[RU_W * RU_H];

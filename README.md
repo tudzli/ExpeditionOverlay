@@ -92,12 +92,12 @@ The same tab has the number of explosives, explosive placement range % and explo
 In your hideout you can also open the next map's window on the Atlas: the program reads its explosive range and radius modifiers and applies them to the next island (kept for 15 minutes).
 
 ### Reward prices
-Prices come from [poe2scout](https://poe2scout.com) and can be shown in Divine, Exalted or Chaos Orbs. Rewards worth at least your filter value (default: 1 Divine) come first. The default league is `Conquerors of Wraeclast`; it can be changed with `liga=` in `configs\ExpeditionOverlay.ini`.
+Prices come from [poe2scout](https://poe2scout.com) and can be shown in Divine, Exalted or Chaos Orbs. Rewards worth at least your filter value (default: 1 Divine) come first. The default league is `Conquerors of Wraeclast`; it can be changed with `liga=` in `ExpeditionOverlay.ini`, in the data folder.
 
 ### Atlas rumours (on by default)
 In the hideout or in town, while the **Uncharted Waters / Island Rumours** window is visible, each line gets a label with a grade and what it does (green S/A, yellow B, orange C, red D/F). The label disappears with the window. Turn it off in **Options > Map**. Grades come from [exphelper.net](https://exphelper.net).
 
-Nine phrases were checked against real screenshots: `It's dry at least`, `Cold as ice`, `Nothin' to drink`, `Sulphite!`, `Bleak and awful`, `End of the circle`, `Endless cliffs`, `Warm but risky` and `Unknown ruins`. The other eleven are read by assembling the phrase from letters cut from those nine. When in doubt the label shows a grey `?`, and a small crop of that line is saved in the `configs\rumores` folder (up to 30 files); nothing is sent anywhere. You can change grades and texts in `configs\rumores.txt` (created the first time the window is seen); a phrase you add there is also tried letter by letter. This needs the game's `Client.txt` log, which tells the program you are outside a map.
+Nine phrases were checked against real screenshots: `It's dry at least`, `Cold as ice`, `Nothin' to drink`, `Sulphite!`, `Bleak and awful`, `End of the circle`, `Endless cliffs`, `Warm but risky` and `Unknown ruins`. The other eleven are read by assembling the phrase from letters cut from those nine. When in doubt the label shows a grey `?`, and a small crop of that line is saved in the `rumores` folder of the data folder (up to 30 files); nothing is sent anywhere. You can change grades and texts in `rumores.txt`, in the data folder (created the first time the window is seen); a phrase you add there is also tried letter by letter. This needs the game's `Client.txt` log, which tells the program you are outside a map.
 
 ### Stops after detonation
 When the program sees the Detonator counter reach 0 and then grey out, the overlay hides and stops reading the screen. It comes back in the next area, or when you click the tray icon.
@@ -121,19 +121,19 @@ The interface is available in English and Portuguese. **It starts in English.** 
 
 ## Install and use
 1. Download `ExpeditionOverlay.exe` from [Releases](https://github.com/tudzli/ExpeditionOverlay/releases/latest).
-2. Put it in a folder of your own, for example in Documents (not "Program Files").
-3. Set up the game as shown in [Requirements](#requirements-set-up-the-game-first). Run the program, then start Path of Exile 2. On the first start it creates a `configs` folder next to the exe; everything it saves goes there (settings in `ExpeditionOverlay.ini`, prices in `precos.txt`, rumour list in `rumores.txt`). Loose files from an earlier test build (including `runas.ini`) are moved into it. If the folder cannot be written, the program shows one warning and keeps running.
+2. Put it anywhere you like, even the desktop (not "Program Files", or it cannot update itself).
+3. Set up the game as shown in [Requirements](#requirements-set-up-the-game-first). Run the program, then start Path of Exile 2. Everything it saves goes to the data folder, `%LOCALAPPDATA%\ExpeditionOverlay` (settings in `ExpeditionOverlay.ini`, prices in `precos.txt`, rumour list in `rumores.txt`); **Options > Program > Open data folder** opens it. If you used an earlier version and are downloading by hand, replace the old exe **in the same folder** before the first start. The first start copies the files from the `configs` folder next to the exe; nothing is deleted, so you can remove that folder yourself afterwards. If the data folder cannot be used, the program falls back to `configs` next to the exe.
 4. Use **Windowed Fullscreen** or windowed mode.
 
 The exe is **not code signed**, so Windows may show "Windows protected your PC". If you downloaded it from this page and trust it, choose "More info" > "Run anyway". Antivirus software may also flag it.
 
 ## Updates
-On every start, and when you click **Check for updates**, the program asks GitHub for the latest release. **Nothing is downloaded until you click Update**, and it installs only while you are in a hideout or town, or with the game closed. The download is checked against the size and SHA-256 reported by GitHub, and your settings are kept. The previous version stays as `configs\ExpeditionOverlay-velho.exe` until the next start. There is no separate signature: the check trusts this GitHub account.
+On every start, and when you click **Check for updates**, the program asks GitHub for the latest release. **Nothing is downloaded until you click Update**, and it installs only while you are in a hideout or town, or with the game closed. The download is checked against the size and SHA-256 reported by GitHub, and your settings are kept. The previous version stays next to the exe as a hidden `ExpeditionOverlay-velho.exe` until the new one deletes it. There is no separate signature: the check trusts this GitHub account.
 
 ## What it reads and what it connects to
 
 **On your computer**
-- **The game window's picture**, only while the game is the active window. It is processed in memory and is never sent anywhere. The only part saved to disk is the small crop of an unrecognised Atlas rumour line (folder `configs\rumores`).
+- **The game window's picture**, only while the game is the active window. It is processed in memory and is never sent anywhere. The only part saved to disk is the small crop of an unrecognised Atlas rumour line (folder `rumores` in the data folder).
 - **The game's `logs\Client.txt`** (read only), to know which area you are in. To find it, the program asks Windows where the game's exe is located.
 - It **does not** read or change the game's memory, and **does not** send keys or clicks to the game.
 
