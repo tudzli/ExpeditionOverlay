@@ -39,11 +39,11 @@ What the program also depends on:
 
 - **Windows.**
 - The game window must be titled `Path of Exile 2` (the normal PC client) and be the **active window**. It does not read while you are in another window.
-- The game area must be **at least 600 pixels high**.
+- Made for **1920x1080**. Smaller windows are unreliable: at 1280x800 the Detonator and your character are not found (no route) and false map marks appear; at about 760 pixels high, runes may not be read at all.
 - Recognition is built for the **English game client**.
 - `logs\Client.txt` in the game folder is used to detect the area. Without it rune advice still works, but the route generator and the Atlas rumour labels are not available.
 
-Recommended, not enforced by the program: **Windowed Fullscreen** (or windowed) mode and **1920x1080**, where it was mostly tested.
+Use **Windowed Fullscreen** (or windowed) mode.
 
 ## Features
 
@@ -97,7 +97,7 @@ Prices come from [poe2scout](https://poe2scout.com) and can be shown in Divine, 
 ### Atlas rumours (on by default)
 In the hideout or in town, while the **Uncharted Waters / Island Rumours** window is visible, each line gets a label with a grade and what it does (green S/A, yellow B, orange C, red D/F). The label disappears with the window. Turn it off in **Options > Map**. Grades come from [exphelper.net](https://exphelper.net).
 
-Nine phrases were checked against real screenshots: `It's dry at least`, `Cold as ice`, `Nothin' to drink`, `Sulphite!`, `Bleak and awful`, `End of the circle`, `Endless cliffs`, `Warm but risky` and `Unknown ruins`. The other eleven are read by assembling the phrase from letters cut from those nine; this is an estimate that has not been seen in game yet. When in doubt the label shows a grey `?`, and a small crop of that line is saved in the `configs\rumores` folder (up to 30 files); nothing is sent anywhere. You can change grades and texts in `configs\rumores.txt` (created the first time the window is seen); a phrase you add there is also tried letter by letter. This needs the game's `Client.txt` log, which tells the program you are outside a map.
+Nine phrases were checked against real screenshots: `It's dry at least`, `Cold as ice`, `Nothin' to drink`, `Sulphite!`, `Bleak and awful`, `End of the circle`, `Endless cliffs`, `Warm but risky` and `Unknown ruins`. The other eleven are read by assembling the phrase from letters cut from those nine. When in doubt the label shows a grey `?`, and a small crop of that line is saved in the `configs\rumores` folder (up to 30 files); nothing is sent anywhere. You can change grades and texts in `configs\rumores.txt` (created the first time the window is seen); a phrase you add there is also tried letter by letter. This needs the game's `Client.txt` log, which tells the program you are outside a map.
 
 ### Stops after detonation
 When the program sees the Detonator counter reach 0 and then grey out, the overlay hides and stops reading the screen. It comes back in the next area, or when you click the tray icon.
@@ -123,7 +123,7 @@ The interface is available in Portuguese and English. **It starts in Portuguese:
 1. Download `ExpeditionOverlay.exe` from [Releases](https://github.com/tudzli/ExpeditionOverlay/releases/latest).
 2. Put it in a folder of your own, for example in Documents (not "Program Files").
 3. Set up the game as shown in [Requirements](#requirements-set-up-the-game-first). Run the program, then start Path of Exile 2. On the first start it creates a `configs` folder next to the exe; everything it saves goes there (settings in `ExpeditionOverlay.ini`, prices in `precos.txt`, rumour list in `rumores.txt`). Loose files from an earlier test build (including `runas.ini`) are moved into it. If the folder cannot be written, the program shows one warning and keeps running.
-4. Use **Windowed Fullscreen** or windowed mode. Exclusive fullscreen has not been tested.
+4. Use **Windowed Fullscreen** or windowed mode.
 
 The exe is **not code signed**, so Windows may show "Windows protected your PC". If you downloaded it from this page and trust it, choose "More info" > "Run anyway". Antivirus software may also flag it.
 
@@ -202,13 +202,11 @@ There is **no fixed "big ones last" rule**. Big Remnants usually end up late bec
 
 With more than 16 Remnants, only the 16 with the most expensive rewards, then the most runes, are considered.
 
-## Known limits and what has not been tested
-- Mostly tested at **1920x1080**. The panel scales with the game window height, and capture stops below 600 pixels of height. Other resolutions, ultrawide screens and non-default in-game UI scale or zoom have not been verified.
-- Designed for the **English game client**. Other game languages have not been tested.
+## Known limits
+- Made for **1920x1080** and the default in-game UI scale. Smaller windows are unreliable (see [Requirements](#requirements-set-up-the-game-first)), and nothing is read below 600 pixels of height.
+- **English game client** only.
 - Screen recognition can fail: in some cases the Detonator or the player is not found, and no route is generated.
 - The number of Remnants shown can be wrong.
-- The route rules and the latest version have not been systematically tested in game, and there is no repeatable test set of real screenshots.
-- The updater has been tested with simulated releases, not yet with a real GitHub release or against real antivirus software.
 - Game patches can change the interface and break recognition. Without `logs\Client.txt` it keeps reading the whole screen and shows "No Client.txt".
 
 ## Build
