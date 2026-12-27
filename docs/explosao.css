@@ -1,0 +1,16 @@
+/* Pavio ao longo da página inteira + explosão no clique de download. Desenho próprio. */
+.progress{display:none} /* o pavio faz o papel da barra de leitura */
+.fuse{position:fixed;left:0;top:0;z-index:4;pointer-events:none}
+.dl .btns{position:relative}
+/* barrilzinho com cintas de ferro, na ponta do pavio */
+.keg{position:absolute;width:22px;height:28px;border-radius:6px;pointer-events:none;background:linear-gradient(#0000 5px,#565b69 5px 9px,#0000 9px 19px,#565b69 19px 23px,#0000 23px),linear-gradient(90deg,#6e3820,#a8603a 45%,#6e3820)}
+.keg.lit{box-shadow:0 0 14px 4px rgba(255,150,40,.75)}
+@media(max-width:860px){.keg{width:14px;height:20px;border-radius:4px}}
+/* quem pede menos movimento não vê o pavio; volta a barra de leitura */
+@media(prefers-reduced-motion:reduce){.fuse,.keg{display:none!important}.progress{display:block}}
+.boom{position:fixed;inset:0;width:100%;height:100%;z-index:20;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+.btn.kick{animation:tranco .28s linear}
+}
+@keyframes tranco{20%{translate:-3px 1px}40%{translate:3px -1px}60%{translate:-2px 0}80%{translate:1px 0}}
+@media print{.fuse,.boom{display:none}}
