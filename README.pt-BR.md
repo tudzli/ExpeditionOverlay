@@ -51,3 +51,6 @@ Os três botões no topo trocam o tamanho com um clique; **Runas** e **Opções*
 3. Abra e use o jogo em tela cheia em janela ou em janela. Na primeira abertura ele cria a pasta `configs` ao lado do exe, e tudo o que grava vai para lá (opções em `ExpeditionOverlay.ini`, preços em `precos.txt`, lista de rumores em `rumores.txt`). Arquivos soltos de uma versão de teste anterior (inclusive `runas.ini`) são movidos para ela. Se não der para gravar na pasta, o programa dá um aviso e continua.
 
 A lista completa de funções, o que o programa lê e acessa, como o cálculo é feito e os limites conhecidos estão no [README em inglês](README.md). Créditos em [AVISOS.md](AVISOS.md).
+
+## Licença
+Copyright (c) 2026 tudzli. Licença [PolyForm Strict 1.0.0](LICENSE.md). Em resumo: você pode usar o app para fins pessoais e não comerciais. Não pode redistribuir ou republicar, alterar, criar versões derivadas nem usar comercialmente. Este resumo não substitui o texto da licença, que está em inglês. Partes de terceiros e imagens do jogo seguem os próprios termos (veja [AVISOS.md](AVISOS.md)).

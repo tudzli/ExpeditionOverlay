@@ -221,5 +221,8 @@ gcc -O2 -ffast-math -s -static -mwindows -Wall -Wextra -Wl,--stack,16777216 -o E
 
 No external libraries are needed. `gerar_modelos.py` and `gerar_receitas.py` are the scripts that generated some of the headers.
 
+## License
+Copyright (c) 2026 tudzli. Licensed under [PolyForm Strict 1.0.0](LICENSE.md). In short: you may use the app for personal and other noncommercial purposes. You may not redistribute or republish it, change it, make derived versions, or use it commercially. This summary does not replace the license text. Third-party parts and game assets keep their own terms (see [AVISOS.md](AVISOS.md)).
+
 ## Credits, third-party code and trademarks
 Atlas rumour grades: [exphelper.net](https://exphelper.net). Path of Exile, its names and art belong to Grinding Gear Games. Recipe data comes from an MIT-licensed project, and the exe includes the MinGW-w64 runtime. See [AVISOS.md](AVISOS.md) and [THIRD-PARTY-MinGW-w64.txt](THIRD-PARTY-MinGW-w64.txt).
