@@ -1,11 +1,12 @@
 /* Pavio ao longo da página inteira + explosão no clique de download. Desenho próprio. */
 .progress{display:none} /* o pavio faz o papel da barra de leitura */
-.fuse{position:fixed;left:0;top:0;z-index:4;pointer-events:none}
+/* a caixa fica no topo da página e os pedaços da corda são posicionados na página: rolam junto com ela */
+.fuse{position:absolute;left:0;top:0;width:0;height:0;z-index:4;pointer-events:none}
+.rope,.fuse .fx{position:absolute;pointer-events:none}
 .dl .btns{position:relative}
-/* barrilzinho com cintas de ferro, na ponta do pavio */
-.keg{position:absolute;width:22px;height:28px;border-radius:6px;pointer-events:none;background:linear-gradient(#0000 5px,#565b69 5px 9px,#0000 9px 19px,#565b69 19px 23px,#0000 23px),linear-gradient(90deg,#6e3820,#a8603a 45%,#6e3820)}
-.keg.lit{box-shadow:0 0 14px 4px rgba(255,150,40,.75)}
-@media(max-width:860px){.keg{width:14px;height:20px;border-radius:4px}}
+/* barril de pólvora na ponta do pavio (imagem própria); o tamanho vem do explosao.js */
+.keg{position:absolute;pointer-events:none;background:url(images/barril.webp) center/100% 100% no-repeat;filter:drop-shadow(2px 5px 5px rgba(0,0,0,.6))}
+.keg.lit{filter:brightness(1.35) saturate(1.2) drop-shadow(-3px 0 12px rgba(255,120,30,.75))}
 /* quem pede menos movimento não vê o pavio; volta a barra de leitura */
 @media(prefers-reduced-motion:reduce){.fuse,.keg{display:none!important}.progress{display:block}}
 .boom{position:fixed;inset:0;width:100%;height:100%;z-index:20;pointer-events:none}
