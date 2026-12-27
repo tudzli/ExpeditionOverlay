@@ -29,7 +29,7 @@ ol.steps>li.lit::before{animation:runa .7s ease-out}}
 
 /* fagulhas nas margens e lanterna */
 .lantern{position:absolute;pointer-events:none}
-.sparks{position:fixed;top:0;height:100vh;z-index:3;pointer-events:none}.sparks[hidden]{display:none}
+.margins{position:absolute;left:0;top:0;width:0;height:0;z-index:3;pointer-events:none}.sparks{position:absolute;display:block}
 .lantern{border-radius:50%;background:radial-gradient(circle,rgba(255,214,140,.75) 0,rgba(255,150,50,.34) 16%,rgba(255,120,30,.12) 40%,transparent 70%);mix-blend-mode:screen;opacity:.7}
 @media(prefers-reduced-motion:no-preference){.lantern{animation:lanterna 3.1s linear infinite}.hero.off .lantern{animation-play-state:paused}}
 @keyframes lanterna{0%{opacity:.75}7%{opacity:.5}11%{opacity:.85}23%{opacity:.68}31%{opacity:.95}36%{opacity:.6}52%{opacity:.82}58%{opacity:.45}63%{opacity:.78}79%{opacity:.66}88%{opacity:.9}100%{opacity:.75}}
@@ -37,7 +37,7 @@ ol.steps>li.lit::before{animation:runa .7s ease-out}}
 
 /* botão de voz no cabeçalho */
 .mute{order:2;display:grid;place-items:center;width:32px;height:30px;padding:0;background:none;color:var(--mut);border:1px solid var(--line);border-radius:6px;cursor:pointer}
-.mute:hover{color:var(--txt);border-color:#4a6c99}.mute:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.mute[hidden]{display:none}.mute:hover{color:var(--txt);border-color:#4a6c99}.mute:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
 .mute svg{width:18px;height:18px}
 .mute .off,.mute[aria-pressed=true] .on{display:none}.mute[aria-pressed=true] .off{display:block}
 @media(max-width:860px){.mute{order:0}}

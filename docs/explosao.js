@@ -202,6 +202,7 @@
   const touches = (K, t) => K.x > t.x0 - W * 2 && K.x < t.x1 + W * 2 && K.y + W * 5.5 > t.y0 && K.y - W * 5.5 < t.y1;
   const tip = () => { const K = ties.find(K => K.s > 0 && K.s < 1); return K ? along(K, K.s) : pts[burnAt]; }; // onde está o fogo: na corda reta ou numa volta do nó
   const blazing = (K, j) => clamp(K.heat[j] * 1.5 - .45) * (K.out ? 1 : power); // força da chama em cada volta
+  let full = true, fullAt = 0; // rolando, só a ponta do fogo é refeita a cada quadro do monitor; o resto (brasas, nó, desenho da chama), cerca de 30 vezes por segundo
   const paint = (t, now) => { const {g, x0, y0, list} = t, s = W / 80;
     t.dirty = false; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, t.cv.width, t.cv.height);
     if (!ROPE.all) return;
@@ -212,7 +213,7 @@
     list.forEach((i, n) => { const q = pts[i], t = q.t; if (t === KNOT || !t.all) return; const h = Math.min(t.h, step / s + 2.5), ty = clamp(q.o - h / 2, 0, t.h - h), k = s * q.k, c = Math.cos(q.a) * dpr, m = Math.sin(q.a) * dpr;
       g.setTransform(c, m, -m, c, (q.x - x0) * dpr, (q.y - y0) * dpr); g.drawImage(t.all, (lv[n] < t.done ? lv[n] : 0) * t.w, ty, t.w, h, -t.axis * k, -h * s / 2, t.w * k, h * s); });
     g.setTransform(1, 0, 0, 1, 0, 0);
-    for (const K of ties) if (K.cv && touches(K, t)) { if (K.dirty) drawKnot(K, now); if (K.mean > .02) { const z = W * 2.9 * dpr; g.globalAlpha = Math.min(1, K.mean * .5); g.drawImage(halo, (K.x - W * .55 - x0) * dpr - z, (K.y - y0) * dpr - z, z * 2, z * 2); g.globalAlpha = 1; }
+    for (const K of ties) if (K.cv && touches(K, t)) { if (K.dirty && full) drawKnot(K, now); if (K.mean > .02) { const z = W * 2.9 * dpr; g.globalAlpha = Math.min(1, K.mean * .5); g.drawImage(halo, (K.x - W * .55 - x0) * dpr - z, (K.y - y0) * dpr - z, z * 2, z * 2); g.globalAlpha = 1; }
       g.drawImage(K.cv, Math.round((K.x - KNOT.axis * s - x0) * dpr), Math.round((K.y - W * 3 - y0) * dpr)); }
     // argola de ferro abraçando a corda, com o cravo que a prende; esquenta junto com a brasa
     for (const i of rings) { const q = pts[i]; if (!q || q.x < x0 - W * 2 || q.x > x0 + (t.x1 - x0) + W * 2 || q.y < y0 - W * 2 || q.y > t.y1 + W * 2) continue;
@@ -287,21 +288,21 @@
     if (!moving) retreat = 0;
     const due = force || now - painted > 30;
     if (moving || due) {
-      const el = Math.min(.1, (now - painted) / 1000); painted = now;
+      const el = Math.min(.1, (now - painted) / 1000); painted = now; full = force || !moving || now - fullAt > 28; if (full) fullAt = now;
       const on = now < awake, band = tiles.find(t => t.flat && pts[burnAt].y > t.y0 && pts[burnAt].y < t.y1), tall = band ? Math.min(W * 3, pts[burnAt].y - band.y0 + W * .3) : W * 3.5;
       power = clamp(power + (on ? el * 3 : -el * 1.2)); if (retreat) power = Math.min(power, .55);
       const goalReach = tall * (.45 + .55 * power); reach += (goalReach - reach) * (reach ? clamp(el * 12) : 1); if (band) reach = Math.min(reach, tall);
       for (const K of ties) heatKnot(K, now, el, on);
-      const live = ties.filter(K => K.live); if (power > .02 || live.length) flame(now); if (live.length) flame(now + 7300, fgs[1]); fly(el);
+      const live = ties.filter(K => K.live); if (full && (power > .02 || live.length)) flame(now); if (full && live.length) flame(now + 7300, fgs[1]); fly(el);
       const lo = scrollY - innerHeight * .8, hi = scrollY + innerHeight * 1.8, a = Math.min(was, burnAt) - W * 2, b = Math.max(was, burnAt) + W * 2;
       for (const t of tiles) {
         if (moving && t.a <= b && t.b >= a) t.cool = Math.max(t.cool, now + 3200); // este pedaço tem brasa ou está se refazendo
         if (live.some(K => touches(K, t))) t.cool = Math.max(t.cool, now + 120);
         const near = t.y1 > lo && t.y0 < hi, tip = t.a <= burnAt + W && t.b >= burnAt - W * 1.2 && power > 0;
         if (t.cool > now || tip || (t.cool && now >= t.cool)) { t.dirty = true; if (now >= t.cool) t.cool = 0; }
-        if (t.dirty && near) paint(t, now);
+        if (t.dirty && near && (full || (moving && t.a <= b && t.b >= a))) paint(t, now);
         if (near || t.fx.width) effects(t, now); }
-      tiles.filter(t => t.dirty && t.cool <= now).slice(0, 2).forEach(t => paint(t, now)); // os de fora da tela, aos poucos
+      if (full) tiles.filter(t => t.dirty && t.cool <= now).slice(0, 2).forEach(t => paint(t, now)); // os de fora da tela, aos poucos
       keg.classList.toggle('lit', burnAt >= pts.length - 1); fuse.dataset.burn = burnAt + '/' + pts.length; fuse.dataset.frames = +(fuse.dataset.frames || 0) + 1;
     }
     cancelAnimationFrame(raf); clearTimeout(timer); raf = timer = 0;

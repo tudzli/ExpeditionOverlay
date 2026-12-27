@@ -5,12 +5,13 @@
   bar.className = 'progress'; bar.setAttribute('aria-hidden', 'true');
   // seção atual no menu
   const links = [...document.querySelectorAll('nav a[href^="#"]')];
+  let here;
   const onScroll = () => {
     const max = document.documentElement.scrollHeight - innerHeight;
-    bar.style.transform = `scaleX(${max > 0 ? Math.min(1, scrollY / max) : 0})`;
     let cur = null;
     for (const a of links) if (document.querySelector(a.hash).getBoundingClientRect().top < innerHeight * .4) cur = a;
-    links.forEach(a => a.classList.toggle('here', a === cur));
+    bar.style.transform = `scaleX(${max > 0 ? Math.min(1, scrollY / max) : 0})`; // mede primeiro, escreve depois: a página não é recalculada duas vezes
+    if (cur !== here) { here = cur; links.forEach(a => a.classList.toggle('here', a === cur)); }
   };
   addEventListener('scroll', onScroll, {passive: true}); addEventListener('resize', onScroll); onScroll();
   if (calm || !('IntersectionObserver' in window)) return;
