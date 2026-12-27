@@ -1,7 +1,7 @@
 (() => {
-  // Fala tocada junto com o "boom". Para trocar, mude o caminho; '' desliga.
+  // Fala tocada no clique. Para trocar, mude o caminho; '' desliga.
   const VOICE_FILE = 'audio/dannig_19_02.ogg';
-  // Navegador sem ogg (ex.: Safari): fica só o boom, sem erro.
+  // Navegador sem ogg (ex.: Safari): fica sem som, sem erro.
   const voice = VOICE_FILE && new Audio().canPlayType('audio/ogg; codecs="vorbis"') ? new Audio(VOICE_FILE) : null;
   if (voice) { voice.preload = 'auto'; voice.volume = .8; }
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -41,7 +41,7 @@
     cv.width = cw * dpr; cv.height = innerHeight * dpr; cv.style.width = cw + 'px'; cv.style.height = innerHeight + 'px';
     const card = pos(document.querySelector('.card.dl')), margin = card.x;
     W = cw <= 600 ? 7.5 : Math.max(10, Math.min(18, margin * .7));
-    const off = Math.max(W / 2 + 1, Math.min(34, margin / 2)), K = Math.min(W, (margin - off - 1) / 1.6); // K: nó sem passar da margem
+    const off = Math.max(W / 2 + 1, Math.min(34, margin / 2)), K = Math.min(W * 1.7, (off - Math.max(0, Math.min(7, off - W / 2 - 5)) - 1) / 1.15); // K: nó sem passar da margem
     for (const [n, t] of [['hemp', HEMP], ['burnt', BURNT], ['hot', HOT]]) art[n] = {lobe: sprite(W * 1.35, W * 1.35, g => lobe(g, W, t)), knot: knot(t, K)};
     R = cw <= 600 ? margin - off : W * 1.5; // alcance da faísca, sem cobrir o texto ao lado
     const left = margin - off, right = cw - left, amp = Math.max(0, Math.min(7, off - W / 2 - 5));
@@ -84,11 +84,11 @@
     for (let i = 0; i + 1 < stops.length; i += 2) {
       const ky = stops[i] + (stops[i + 1] - stops[i]) * .55;
       const k = pts.findIndex(p => p.y >= ky);
-      if (k > 0 && pts[k].x + K * 1.55 <= margin) knots.push(k);
+      if (k > 0 && pts[k].x + K * 1.15 <= margin) knots.push(k);
     }
     draw();
   };
-  let burnAt = 0, tick = 0;
+  let burnAt = 0, tick = 0, rush = null; // rush: fração queimada à força depois do clique (null = segue a rolagem)
   const draw = () => {
     if (!pts.length || calm()) return;
     const max = document.documentElement.scrollHeight - innerHeight, sy = scrollY, p = max > 0 ? Math.min(1, Math.max(0, sy / max)) : 1;
@@ -97,6 +97,7 @@
     while (lo < hi) { const m = (lo + hi + 1) >> 1; if (pts[m].v <= aim) lo = m; else hi = m - 1; }
     const finish = Math.max(0, 1 - (max - sy) / 220); // no fim da página a brasa chega ao barril
     burnAt = Math.round(lo + (pts.length - 1 - lo) * finish);
+    if (rush !== null) burnAt = Math.max(burnAt, Math.round(rush * (pts.length - 1)));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
     const seen = q => q.y - sy > -40 && q.y - sy < innerHeight + 40;
     const stamp = (i, spr) => { const q = pts[i], a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
@@ -115,33 +116,28 @@
     keg.classList.toggle('lit', burnAt >= pts.length - 1);
     cv.dataset.burn = burnAt + '/' + pts.length;
   };
-  let queued = 0, rebuild = 0;
+  let queued = 0, rebuild = 0, running = false;
   const later = () => { queued = queued || requestAnimationFrame(() => { queued = 0; draw(); }); };
   const relayout = () => { cancelAnimationFrame(rebuild); rebuild = requestAnimationFrame(build); };
-  addEventListener('scroll', later, {passive: true}); addEventListener('resize', relayout); addEventListener('load', relayout);
+  addEventListener('scroll', () => { if (!running) rush = null; later(); }, {passive: true}); addEventListener('resize', relayout); addEventListener('load', relayout);
   if ('ResizeObserver' in window) new ResizeObserver(relayout).observe(document.body);
   setInterval(() => { if (!document.hidden) { tick++; draw(); } }, 110); // faísca viva
   build();
 
-  // ---- "boom" sintetizado: estouro de ruído grave + pancada ----
-  const boomSound = ac => {
-    const t = ac.currentTime, out = ac.createGain(); out.gain.value = .35; out.connect(ac.destination);
-    const len = Math.floor(ac.sampleRate * .7), buf = ac.createBuffer(1, len, ac.sampleRate), d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2);
-    const noise = ac.createBufferSource(); noise.buffer = buf;
-    const low = ac.createBiquadFilter(); low.type = 'lowpass';
-    low.frequency.setValueAtTime(1800, t); low.frequency.exponentialRampToValueAtTime(90, t + .6);
-    noise.connect(low).connect(out); noise.start(t);
-    const osc = ac.createOscillator(), g = ac.createGain();
-    osc.frequency.setValueAtTime(120, t); osc.frequency.exponentialRampToValueAtTime(35, t + .4);
-    g.gain.setValueAtTime(1, t); g.gain.exponentialRampToValueAtTime(.001, t + .5);
-    osc.connect(g).connect(out); osc.start(t); osc.stop(t + .5);
-  };
-  let ac;
-  const sound = () => {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (AC) { ac = ac || new AC(); ac.resume(); boomSound(ac); }
-    if (voice) { voice.currentTime = 0; voice.play().catch(() => {}); }
+  // ---- no clique, o que falta do pavio corre rápido até o barril; só então vem a explosão ----
+  const burnRest = done => {
+    if (running) return;
+    const from = pts.length > 1 ? burnAt / (pts.length - 1) : 1;
+    if (from >= 1) return done();
+    const ms = 420, start = performance.now();
+    running = true;
+    const frame = now => {
+      const t = Math.min(1, Math.max(0, now - start) / ms);
+      rush = from + (1 - from) * t; tick++; draw();
+      if (t < 1) return requestAnimationFrame(frame);
+      running = false; done();
+    };
+    requestAnimationFrame(frame);
   };
 
   // ---- faíscas e fumaça em canvas, só em volta do ponto clicado ----
@@ -184,10 +180,10 @@
 
   // ---- botões de download: o link segue normal (sem preventDefault e sem espera) ----
   document.querySelectorAll('a.btn[href$=".exe"]').forEach(btn => btn.addEventListener('click', e => {
-    try { sound(); } catch {}
+    if (voice) { voice.currentTime = 0; voice.play().catch(() => {}); } // na hora do clique, senão o navegador bloqueia
     if (calm()) return;
     const r = btn.getBoundingClientRect();
-    blast(e.detail ? e.clientX : r.left + r.width / 2, e.detail ? e.clientY : r.top + r.height / 2);
-    btn.classList.remove('kick'); void btn.offsetWidth; btn.classList.add('kick');
+    const x = e.detail ? e.clientX : r.left + r.width / 2, y = e.detail ? e.clientY : r.top + r.height / 2;
+    burnRest(() => { blast(x, y); btn.classList.remove('kick'); void btn.offsetWidth; btn.classList.add('kick'); });
   }));
 })();
