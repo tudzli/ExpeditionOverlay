@@ -85,3 +85,25 @@ footer p{margin-bottom:8px}
 .support h2{font-size:18px;margin-bottom:4px}.support h2 span{color:#ff7ab8}
 .support p{font-size:14px;color:#d4d4de;margin-bottom:10px}.support iframe{display:block}
 @media(max-width:860px){.top-sponsor{order:0}header nav{width:100%}}
+/* salto para o aviso de risco: sobra o espaço do cabeçalho fixo */
+.risk{scroll-margin-top:72px}
+@media(max-width:860px){.risk{scroll-margin-top:12px}}
+
+/* correções apontadas no teste */
+section{scroll-margin-top:14px}
+.need{margin-top:14px;max-width:460px;font-size:14px;color:#d4d4de;border-left:3px solid var(--blue);padding-left:12px}
+.need p+p{margin-top:6px}.need .warn{color:var(--orange);font-weight:600}
+.sizes .app{font-size:12px}.sizes .app .k{padding:0 5px;font-size:11px}.sizes .app .ico{width:15px;padding:0}.sizes .app .row{gap:4px}
+@media(max-width:1100px){.sizes{grid-template-columns:1fr}}
+#runes-gif img.art.gif{max-width:480px;cursor:zoom-in}
+.player{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.player button,.zoom button{font:inherit;font-size:14px;color:var(--txt);background:#1d1f29;border:1px solid var(--line);border-radius:6px;padding:7px 14px;cursor:pointer}
+.zoom{margin:auto;padding:10px;background:var(--card);border:1px solid var(--line);border-radius:10px;max-width:96vw;max-height:94vh;overflow:auto}
+.zoom::backdrop{background:rgba(0,0,0,.85)}
+.zoom img{width:680px;max-width:none}
+.zoom button{position:sticky;left:0;top:0;display:block;margin-bottom:8px}
+@media(max-width:860px){section{scroll-margin-top:-40px}}
+@media(max-width:600px){.feat{padding:12px 8px}.lb{transform:scale(1.45)}
+svg.art text{font-size:17px}.lb text{font-size:12px}
+.art[role=img]>div{font-size:3.4cqw!important}.art[role=img]>div>div:first-child{font-size:5.6cqw!important}.art[role=img]>div>div:first-child>div{font-size:3.4cqw!important}}
+@media(max-width:380px){.sizes .app{font-size:11px}.sizes .app .k{padding:0 3px;font-size:10px}.sizes .app .ico{width:13px}.sizes .app .row{gap:3px}.sizes>div .app{padding-left:5px;padding-right:5px}}
