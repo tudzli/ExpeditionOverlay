@@ -78,3 +78,10 @@ footer p{margin-bottom:8px}
 @media(max-width:860px){.feat,.cards{grid-template-columns:1fr}.sizes{grid-template-columns:1fr}.feat{padding:18px}
  header{position:static}section{scroll-margin-top:0}
  .hero{background-position:66% center}.hero::before{background:linear-gradient(0deg,var(--bg) 0,rgba(11,12,17,.86) 55%,rgba(11,12,17,.45) 100%)}.hero .wrap{padding:120px 0 48px}}
+/* apoio (GitHub Sponsors) */
+.top-sponsor{order:1;white-space:nowrap;font-size:14px;font-weight:600;text-decoration:none;color:#ff9dcb;border:1px solid #db61a2;background:rgba(219,97,162,.14);border-radius:6px;padding:4px 12px}
+.top-sponsor:hover{background:rgba(219,97,162,.3);color:#fff}
+.support{margin-top:22px;max-width:460px;border:1px solid #db61a2;border-radius:10px;background:rgba(28,16,26,.9);padding:14px 16px}
+.support h2{font-size:18px;margin-bottom:4px}.support h2 span{color:#ff7ab8}
+.support p{font-size:14px;color:#d4d4de;margin-bottom:10px}.support iframe{display:block}
+@media(max-width:860px){.top-sponsor{order:0}header nav{width:100%}}
