@@ -177,8 +177,8 @@ static int ru_escrita(const Imagem *im, float s, float cu, float cv, int k, floa
 enum { RU_LISTA = 40 };
 typedef struct { char frase[48], nota[4], pt[64], en[64]; } Rumor;
 static const char *const RU_PADRAO =
-    "# Rumores do Atlas. Notas: exphelper.net\n"
-    "# frase no jogo|nota (S A B C D F)|efeito em portugues|efeito em ingles\n"
+    "# Atlas rumours. Grades: exphelper.net\n"
+    "# in-game phrase|grade (S A B C D F)|effect in Portuguese|effect in English\n"
     "Fallen Stars|S|runestones (Perfect Flux / Aldur's Saga)|runestones (Perfect Flux / Aldur's Saga)\n"
     "Cold as ice|A|expedição antiga|ancient expedition\n"
     "Nothin' to drink|A|óleo|oil\n"

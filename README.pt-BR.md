@@ -48,7 +48,7 @@ Os três botões no topo trocam o tamanho com um clique; **Runas** e **Opções*
 ## Instalar
 1. Baixe o `ExpeditionOverlay.exe` na página [Releases](https://github.com/tudzli/ExpeditionOverlay/releases/latest).
 2. Coloque em uma pasta sua, por exemplo em Documentos (não use "Arquivos de Programas").
-3. Abra e use o jogo em tela cheia em janela ou em janela. Na primeira abertura ele cria a pasta `configs` ao lado do exe, e tudo o que grava vai para lá (opções em `ExpeditionOverlay.ini`, preços em `precos.txt`, lista de rumores em `rumores.txt`). Arquivos soltos de uma versão de teste anterior (inclusive `runas.ini`) são movidos para ela. Se não der para gravar na pasta, o programa dá um aviso e continua.
+3. Abra e use o jogo em tela cheia em janela ou em janela. Na primeira abertura ele cria a pasta `configs` ao lado do exe, e tudo o que grava vai para lá (opções em `ExpeditionOverlay.ini`, preços em `precos.txt`, lista de rumores em `rumores.txt`). Arquivos soltos de uma versão de teste anterior (inclusive `runas.ini`) são movidos para ela. Se não der para gravar na pasta, o programa dá um aviso e continua. O programa começa em inglês; para português, vá em **Options > Program** e escolha **Brazilian Portuguese** (a escolha fica salva). Quem atualiza da 1.0.0 vê o programa passar para inglês uma vez, na primeira abertura.
 
 A lista completa de funções, o que o programa lê e acessa, como o cálculo é feito e os limites conhecidos estão no [README em inglês](README.md). Créditos em [AVISOS.md](AVISOS.md).
 

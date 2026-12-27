@@ -117,7 +117,7 @@ The three buttons at the top switch size with one click; **Runes** and **Options
 - **X** closes the program.
 
 ### Language
-The interface is available in Portuguese and English. **It starts in Portuguese:** go to **Opções > Programa** and pick **Inglês** (English). In English the path is Options > Program.
+The interface is available in English and Portuguese. **It starts in English.** For Portuguese, go to **Options > Program** and pick **Brazilian Portuguese**; your choice is kept. When you update from 1.0.0, the first run switches to English once.
 
 ## Install and use
 1. Download `ExpeditionOverlay.exe` from [Releases](https://github.com/tudzli/ExpeditionOverlay/releases/latest).

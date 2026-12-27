@@ -184,6 +184,12 @@ static void salvar(void) {
     snprintf(t, sizeof t, "%ld", lugar_janela.y); WritePrivateProfileStringA("janela", "y", t, ini);
     snprintf(t, sizeof t, "%d", tamanho); WritePrivateProfileStringA("janela", "tamanho", t, ini);
 }
+// A 1.0.0 gravava "pt" sozinha: na primeira abertura sobre um ini antigo o idioma passa para inglês, uma vez só.
+// idioma_v marca que já foi feito; daí em diante vale o que for escolhido em Options > Program.
+static void migrar_idioma(void) {
+    if (GetPrivateProfileIntA("regras", "idioma_v", 0, ini)) return;
+    if (WritePrivateProfileStringA("regras", "idioma", "en", ini)) WritePrivateProfileStringA("regras", "idioma_v", "1", ini);
+}
 static void carregar(void) {
     int posta[N_RUNAS] = {0};
     char t[1024];
@@ -196,7 +202,7 @@ static void carregar(void) {
     for (int r = 0; r < N_RUNAS; r++) if (!posta[r]) lista[NORMAL][tam[NORMAL]++] = r;
     regras.reroll_ate = GetPrivateProfileIntA("regras", "reroll_ate", 5, ini);
     regras.grande_de = GetPrivateProfileIntA("regras", "grande_de", 7, ini);
-    GetPrivateProfileStringA("regras", "idioma", "pt", t, sizeof t, ini); ingles = !strcmp(t, "en");
+    GetPrivateProfileStringA("regras", "idioma", "en", t, sizeof t, ini); ingles = _stricmp(t, "pt") != 0; // inglês é o padrão; só o que está salvo como pt muda
     watcher = GetPrivateProfileIntA("regras", "watcher", 100, ini);
     if (watcher < 30) watcher = 30;
     modo_rota = GetPrivateProfileIntA("rota", "modo", 1, ini) == ROTA_RUSH ? ROTA_RUSH : ROTA_OPTIMAL;
@@ -1035,7 +1041,7 @@ static const wchar_t *nome(int r) { static wchar_t n[4][24]; static int i; i = (
 enum { RUNAS = 1, OPCOES }; // config
 enum { LARG = 340, LARG_CONF = 560, TOPO = 32, AVISO = 58, CHIP_L = 78, CHIP_A = 22, RUNA_A = 23 };
 static int largura(void) { return config == RUNAS ? LARG_CONF : LARG; }
-#define VERSAO L"1.0.0" // o número da versão fica só aqui
+#define VERSAO L"1.0.1" // o número da versão fica só aqui
 // Atualização pelo GitHub: procura ao abrir e pelo botão; baixar e trocar o exe, só pelo clique em Atualizar.
 #include "atualizar.h"
 enum { SEM_ATUALIZACAO, NA_MAIS_NOVA, HA_VERSAO_NOVA, NAO_VERIFICOU };
@@ -1640,7 +1646,7 @@ static void desenhar_barra(HDC dc) {
     SetDCBrushColor(dc, estado);
     Ellipse(dc, px(10), px(12), px(10) + px(8) + 1, px(12) + px(8) + 1);
     SelectObject(dc, p); SelectObject(dc, f);
-    RECT nome_ = caixa(23, 5, 0, 22); nome_.right = botao(2).left - px(4);
+    RECT nome_ = caixa(23, 5, 0, 22); nome_.right = botao(2).left - px(1); // com menos, o nome é cortado na barra mínima em 720
     if (tamanho == MINIMO) bloco(dc, nome_, L"ExpeditionOverlay", FUNDO, BRANCO, DT_LEFT);
     else bloco(dc, nome_, !IsWindow(jogo) ? T(L"Esperando o jogo", L"Waiting for game") : na_ilha ? T(L"Expedição", L"Expedition") : refugio() ? T(L"Refúgio", L"Hideout") : tem_log ? T(L"Fora da Expedição", L"No Expedition") : T(L"Sem Client.txt", L"No Client.txt"), FUNDO, na_ilha ? VERDE : FRACO, DT_LEFT);
     bloco(dc, botao(2), T(L"Runas", L"Runes"), config == RUNAS ? cor[NORMAL] : APAGADA, config == RUNAS ? 0 : BRANCO, DT_CENTER);
@@ -2101,7 +2107,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE ant, LPSTR cmd, int mostrar) {
     HANDLE antiga = OpenMutexW(SYNCHRONIZE, FALSE, L"RunasExpedition"); // a versão com o nome antigo regravaria os arquivos soltos
     if (antiga) {
         CloseHandle(antiga);
-        MessageBoxW(NULL, L"Há uma versão antiga do programa aberta. Feche-a e abra de novo.\n\nAn older version is still running. Close it and start again.", L"ExpeditionOverlay", MB_ICONINFORMATION);
+        MessageBoxW(NULL, L"An older version is still running. Close it and start again.\n\nHá uma versão antiga do programa aberta. Feche-a e abra de novo.", L"ExpeditionOverlay", MB_ICONINFORMATION);
         return 0;
     }
     unico = CreateMutexW(NULL, FALSE, L"ExpeditionOverlay");
@@ -2114,7 +2120,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE ant, LPSTR cmd, int mostrar) {
     nomes_da_troca(); DeleteFileW(atu_novo); // download que não chegou a ser usado
     DeleteFileW(atu_velho); // sobra de uma troca feita com o programa aberto
     criar_fontes();
-    char idioma[4]; GetPrivateProfileStringA("regras", "idioma", "pt", idioma, sizeof idioma, ini); ingles = !strcmp(idioma, "en");
+    migrar_idioma();
+    char idioma[4]; GetPrivateProfileStringA("regras", "idioma", "en", idioma, sizeof idioma, ini); ingles = _stricmp(idioma, "pt") != 0;
     lugar_janela = (POINT){(int)GetPrivateProfileIntA("janela", "x", GetSystemMetrics(SM_CXSCREEN) / 2, ini), (int)GetPrivateProfileIntA("janela", "y", 60, ini)};
     abrindo = 1;
     ab_criar(inst);
