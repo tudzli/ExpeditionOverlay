@@ -1,0 +1,47 @@
+/* v3: proposta de visual (pedras rúnicas, bronze, chamuscado, brasas, lanterna, botão de voz). Desenho próprio; fonte Cinzel (OFL, em fonts/). */
+@font-face{font-family:"Cinzel";src:url(fonts/cinzel-700.woff2) format("woff2");font-weight:700;font-display:swap}
+h1,section h2,.feat h3,.sizes+h3,#features>h3,ol.steps h3,.cards h3,.dl h2{font-family:"Cinzel",Georgia,serif;font-weight:700;letter-spacing:.01em}
+.risk h2{font-family:inherit}
+
+/* cartões com borda de bronze gasto e rebites */
+.feat,ol.steps>li,.card{--r:8px;border:2px solid transparent;
+ background:radial-gradient(circle at var(--r) var(--r),#e8c58a 0,#9a6c34 1.4px,#3a2612 3px,transparent 3.8px) padding-box,radial-gradient(circle at calc(100% - var(--r)) var(--r),#e8c58a 0,#9a6c34 1.4px,#3a2612 3px,transparent 3.8px) padding-box,radial-gradient(circle at var(--r) calc(100% - var(--r)),#e8c58a 0,#9a6c34 1.4px,#3a2612 3px,transparent 3.8px) padding-box,radial-gradient(circle at calc(100% - var(--r)) calc(100% - var(--r)),#e8c58a 0,#9a6c34 1.4px,#3a2612 3px,transparent 3.8px) padding-box,
+ linear-gradient(var(--card),var(--card)) padding-box,
+ url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.09' numOctaves='4' seed='5'/%3E%3CfeColorMatrix values='0 0 0 0 .04 0 0 0 0 .05 0 0 0 0 .04 3.2 0 0 0 -1.45'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url%28%23f%29'/%3E%3C/svg%3E") border-box,
+ linear-gradient(135deg,#d9ad6c 0,#8a5f2c 14%,#4d3519 31%,#a9793d 47%,#59401f 63%,#c2934f 80%,#4a3218 100%) border-box;
+ box-shadow:inset 0 0 0 1px rgba(0,0,0,.55),inset 0 0 22px rgba(150,105,50,.09)}
+@media(hover:hover){.feat:hover,ol.steps>li:hover,.cards .card:hover{border-color:transparent;box-shadow:inset 0 0 0 1px rgba(0,0,0,.55),inset 0 0 22px rgba(150,105,50,.2),0 10px 30px rgba(0,0,0,.35)}}
+@media(max-width:600px){.feat{--r:4.5px}}
+
+/* números dos passos: pedras rúnicas */
+ol.steps>li{padding-left:72px}
+ol.steps>li::before{left:17px;top:17px;width:40px;height:44px;border-radius:0;color:#c9cad2;font:700 17px/1 "Cinzel",Georgia,serif;text-shadow:0 1px 1px #000;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 44'%3E%3Cpath d='M11 3L27 2L36 11L38 30L30 41L13 42L3 33L2 13Z' fill='%2333343b' stroke='%236d6f78' stroke-width='1.6'/%3E%3Cpath d='M11 3L13 9L4 14M27 2L26 8L36 11M13 42L14 36M30 41L28 37' fill='none' stroke='%23000' stroke-opacity='.45' stroke-width='1'/%3E%3Cpath d='M20 4v5M17 6l3 3l3-3M20 40v-5M17 38l3-3l3 3M6 22h4M6 19l3 3l-3 3M34 22h-4M34 19l-3 3l3 3' fill='none' stroke='%2317181d' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") center/100% 100% no-repeat;filter:drop-shadow(0 2px 2px rgba(0,0,0,.6))}
+ol.steps>li.lit::before{color:#eef7ff;text-shadow:0 0 6px #69afff;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 44'%3E%3Cpath d='M11 3L27 2L36 11L38 30L30 41L13 42L3 33L2 13Z' fill='%23232c3e' stroke='%238fc4ff' stroke-width='1.6'/%3E%3Cpath d='M11 3L13 9L4 14M27 2L26 8L36 11M13 42L14 36M30 41L28 37' fill='none' stroke='%23000' stroke-opacity='.45' stroke-width='1'/%3E%3Cpath d='M20 4v5M17 6l3 3l3-3M20 40v-5M17 38l3-3l3 3M6 22h4M6 19l3 3l-3 3M34 22h-4M34 19l-3 3l3 3' fill='none' stroke='%2369afff' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");filter:drop-shadow(0 0 7px rgba(105,175,255,.75))}
+@media(prefers-reduced-motion:no-preference){ol.steps>li::before{transition:filter .5s,color .5s}
+ol.steps>li.lit::before{animation:runa .7s ease-out}}
+@keyframes runa{35%{filter:drop-shadow(0 0 14px #9fd0ff) brightness(1.5)}}
+@media(max-width:380px){ol.steps>li{padding-left:60px}ol.steps>li::before{left:10px;width:38px;height:42px}}
+
+/* botão de download chamuscado depois do clique */
+.btn.charred{background:radial-gradient(ellipse 26% 70% at 3% 100%,#ff8a2a 0,#a83408 35%,transparent 100%),radial-gradient(ellipse 22% 65% at 97% 4%,#e8661a 0,#8a2a06 38%,transparent 100%),radial-gradient(ellipse 30% 40% at 68% 108%,#b8420c 0,transparent 100%),radial-gradient(ellipse at 50% 45%,#2b1d17 0,#1c1310 70%,#0b0706 100%);color:#ffe2bd;box-shadow:inset 0 0 10px 3px #000,0 0 0 1px #6a2c0e,0 0 14px rgba(255,100,20,.35);text-shadow:0 1px 2px #000}
+@media(prefers-reduced-motion:no-preference){.btn.charred{animation:brasa-btn 5s ease-out forwards}.btn.charred.kick{animation:tranco .28s linear,brasa-btn 5s ease-out forwards}}
+@keyframes brasa-btn{0%{filter:brightness(1.55) saturate(1.3)}18%{filter:brightness(1.05)}26%{filter:brightness(1.25)}55%{filter:brightness(1)}100%{filter:brightness(.92) saturate(.75)}}
+
+/* fagulhas nas margens e lanterna */
+.lantern{position:absolute;pointer-events:none}
+.sparks{position:fixed;top:0;height:100vh;z-index:3;pointer-events:none}.sparks[hidden]{display:none}
+.lantern{border-radius:50%;background:radial-gradient(circle,rgba(255,214,140,.75) 0,rgba(255,150,50,.34) 16%,rgba(255,120,30,.12) 40%,transparent 70%);mix-blend-mode:screen;opacity:.7}
+@media(prefers-reduced-motion:no-preference){.lantern{animation:lanterna 3.1s linear infinite}.hero.off .lantern{animation-play-state:paused}}
+@keyframes lanterna{0%{opacity:.75}7%{opacity:.5}11%{opacity:.85}23%{opacity:.68}31%{opacity:.95}36%{opacity:.6}52%{opacity:.82}58%{opacity:.45}63%{opacity:.78}79%{opacity:.66}88%{opacity:.9}100%{opacity:.75}}
+@media(prefers-reduced-motion:reduce){.sparks{display:none}}
+
+/* botão de voz no cabeçalho */
+.mute{order:2;display:grid;place-items:center;width:32px;height:30px;padding:0;background:none;color:var(--mut);border:1px solid var(--line);border-radius:6px;cursor:pointer}
+.mute:hover{color:var(--txt);border-color:#4a6c99}.mute:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.mute svg{width:18px;height:18px}
+.mute .off,.mute[aria-pressed=true] .on{display:none}.mute[aria-pressed=true] .off{display:block}
+@media(max-width:860px){.mute{order:0}}
+@media print{.sparks,.lantern,.mute{display:none}}
+/* o nome do programa não pode quebrar no meio com a fonte nova (mais larga) */
+h1{font-size:min(46px,calc((100vw - 44px) / 11.6))}
+.hero{overflow:hidden}

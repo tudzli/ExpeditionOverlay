@@ -42,3 +42,7 @@ SOFTWARE.
 O `ExpeditionOverlay.exe` é compilado com o GCC do w64devkit e inclui o runtime do MinGW-w64. Avisos obrigatórios em [THIRD-PARTY-MinGW-w64.txt](THIRD-PARTY-MinGW-w64.txt).
 
 `ExpeditionOverlay.exe` is built with GCC from w64devkit and includes the MinGW-w64 runtime. Required notices are in [THIRD-PARTY-MinGW-w64.txt](THIRD-PARTY-MinGW-w64.txt).
+
+## Fonte Cinzel / Cinzel font (`docs/fonts`)
+
+Usada nos títulos da página. Used for the page headings. Copyright 2020 The Cinzel Project Authors, SIL Open Font License 1.1: [docs/fonts/OFL.txt](docs/fonts/OFL.txt).
