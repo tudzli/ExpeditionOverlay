@@ -10,3 +10,4 @@ rumores/
 *.bmp
 !arte/splash/fundo.bmp
 *.o
+!docs/images/*.png
