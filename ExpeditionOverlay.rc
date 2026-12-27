@@ -1,0 +1,3 @@
+// Arte embutida no exe (pasta arte; compilar com: windres -I e o caminho dela). Para trocar, substitua o arquivo e compile de novo.
+1 ICON "icone/app.ico"
+FUNDO BITMAP "splash/fundo.bmp"

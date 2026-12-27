@@ -1,0 +1,12 @@
+*.exe
+configs/
+ExpeditionOverlay.ini
+precos.txt
+rumores.txt
+rumores/
+*.novo
+*.png
+!images/map-settings.png
+*.bmp
+!arte/splash/fundo.bmp
+*.o
