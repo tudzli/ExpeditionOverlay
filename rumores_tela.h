@@ -5,7 +5,7 @@ static HWND janela_rumor;
 // Ritmo (ms): o relógio bate a cada RU_PASSO. Sem a janelinha, a tela só é fotografada quando o mouse para (e mais duas vezes
 // logo depois, para a janelinha que demora a abrir) ou, de resto, a cada RU_PROCURA. Ver onde o mouse está não custa nada.
 enum { RU_PASSO = 100, RU_VISTA = 150, RU_PROCURA = 1200 };
-static HDC ru_dc; static HBITMAP ru_bmp; static uint8_t *ru_px; static int ru_w, ru_h;
+static HDC ru_dc; static HBITMAP ru_bmp, ru_nada; static uint8_t *ru_px; static int ru_w, ru_h;
 static Rumores ru_visto; static Rumor ru_itens[RU_LISTA]; static int ru_n;
 static float ru_s = 1;
 
@@ -20,14 +20,15 @@ static void ru_carregar_lista(void) { // relida toda vez que a janelinha aparece
     else if ((f = fopen(nome, "wb"))) fputs(RU_PADRAO, f);
     if (f) fclose(f);
 }
+static void ru_soltar(void) { if (ru_bmp) { SelectObject(ru_dc, ru_nada); DeleteObject(ru_bmp); } ru_bmp = NULL; ru_px = NULL; ru_w = ru_h = 0; }
 static int ru_foto(int x, int y, int w, int h, int larg, int alt) { // parte da tela do jogo, no lugar dela numa foto do tamanho do jogo
     if (larg != ru_w || alt != ru_h) {
-        if (ru_bmp) DeleteObject(ru_bmp);
+        ru_soltar();
         if (!ru_dc) ru_dc = CreateCompatibleDC(NULL);
         BITMAPINFO b = {.bmiHeader = {sizeof(BITMAPINFOHEADER), larg, -alt, 1, 32, BI_RGB, 0, 0, 0, 0, 0}};
         ru_bmp = CreateDIBSection(ru_dc, &b, DIB_RGB_COLORS, (void **)&ru_px, NULL, 0);
         if (!ru_bmp) { ru_w = ru_h = 0; return 0; }
-        SelectObject(ru_dc, ru_bmp); ru_w = larg; ru_h = alt;
+        ru_nada = SelectObject(ru_dc, ru_bmp); ru_w = larg; ru_h = alt;
     }
     if (x < 0) w += x, x = 0;
     if (y < 0) h += y, y = 0;

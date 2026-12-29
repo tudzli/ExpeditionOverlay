@@ -37,7 +37,7 @@ The program reads the icons on the map, so use these settings for map labels and
 
 What the program also depends on:
 
-- **Windows.**
+- **64-bit Windows.** On processors with AVX2 the program uses a faster code path automatically; on other processors it runs the standard one. There is nothing to choose.
 - The game window must be titled `Path of Exile 2` (the normal PC client) and be the **active window**. It does not read while you are in another window.
 - Made for **1920x1080**. Smaller windows are unreliable: at 1280x800 the Detonator and your character are not found (no route) and false map marks appear; at about 760 pixels high, runes may not be read at all.
 - Recognition is built for the **English game client**.
@@ -133,7 +133,7 @@ On every start, and when you click **Check for updates**, the program asks GitHu
 ## What it reads and what it connects to
 
 **On your computer**
-- **The game window's picture**, only while the game is the active window. It is processed in memory and is never sent anywhere. The only part saved to disk is the small crop of an unrecognised Atlas rumour line (folder `rumores` in the data folder).
+- **The game window's picture**, only while the game is the active window. On processors with AVX2 the program takes it with Windows screen duplication (DXGI), which hands it a picture of the whole monitor the game is on; it reads what is inside the game window, plus a few scattered points to tell whether the picture is black. On other processors, or if that is not available, it copies the game window area the usual Windows way. The picture is processed in memory and is never sent anywhere. The only part saved to disk is the small crop of an unrecognised Atlas rumour line (folder `rumores` in the data folder).
 - **The game's `logs\Client.txt`** (read only), to know which area you are in. To find it, the program asks Windows where the game's exe is located.
 - It **does not** read or change the game's memory, and **does not** send keys or clicks to the game.
 
@@ -210,14 +210,13 @@ With more than 16 Remnants, only the 16 with the most expensive rewards, then th
 - Game patches can change the interface and break recognition. Without `logs\Client.txt` it keeps reading the whole screen and shows "No Client.txt".
 
 ## Build
-With [w64devkit](https://github.com/skeeto/w64devkit), in the source folder:
+With [w64devkit](https://github.com/skeeto/w64devkit) on the PATH, in the source folder:
 
 ```
-windres -I arte ExpeditionOverlay.rc -O coff -o ExpeditionOverlay.res.o
-gcc -O2 -ffast-math -s -static -mwindows -Wall -Wextra -Wl,--stack,16777216 -o ExpeditionOverlay.exe ExpeditionOverlay.c ExpeditionOverlay.res.o -lwinhttp -lgdi32 -luser32 -lshell32 -lbcrypt
+sh montar.sh
 ```
 
-No external libraries are needed. `gerar_modelos.py` and `gerar_receitas.py` are the scripts that generated some of the headers.
+It builds the program twice (standard and AVX2) into a single `ExpeditionOverlay.exe`, which picks the right one at start. No external libraries are needed. `gerar_modelos.py` and `gerar_receitas.py` are the scripts that generated some of the headers.
 
 ## License
 Copyright (c) 2026 tudzli. Licensed under [PolyForm Strict 1.0.0](LICENSE.md). In short: you may use the app for personal and other noncommercial purposes. You may not redistribute or republish it, change it, make derived versions, or use it commercially. This summary does not replace the license text. Third-party parts and game assets keep their own terms (see [AVISOS.md](AVISOS.md)).

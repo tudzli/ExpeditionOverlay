@@ -25,7 +25,7 @@ Este produto não é afiliado nem endossado pela Grinding Gear Games de forma al
 
 O programa lê os ícones do mapa; use esses valores para as etiquetas e as rotas. Ele não confere nem altera esses ajustes.
 
-Também depende de: Windows; jogo na janela ativa, com o nome `Path of Exile 2`; **jogo em inglês**; e o arquivo `logs\Client.txt` para saber a área (sem ele as recomendações funcionam, mas o gerador de rotas e os rumores do Atlas ficam indisponíveis). Use tela cheia em janela (ou janela). Feito para **1920x1080**: em telas menores o resultado não é confiável. Em 1280x800 o detonador e o personagem não são achados (sem rota) e aparecem marcas falsas no mapa; perto de 760 pixels de altura as runas podem não ser lidas.
+Também depende de: Windows 64 bits (em processadores com AVX2 o programa usa automaticamente um caminho mais rápido; nos outros, o padrão); jogo na janela ativa, com o nome `Path of Exile 2`; **jogo em inglês**; e o arquivo `logs\Client.txt` para saber a área (sem ele as recomendações funcionam, mas o gerador de rotas e os rumores do Atlas ficam indisponíveis). Use tela cheia em janela (ou janela). Feito para **1920x1080**: em telas menores o resultado não é confiável. Em 1280x800 o detonador e o personagem não são achados (sem rota) e aparecem marcas falsas no mapa; perto de 760 pixels de altura as runas podem não ser lidas.
 
 ## Rumores do Atlas
 No refúgio ou na cidade, com a janelinha **Uncharted Waters / Island Rumours** à vista, cada frase ganha ao lado a nota e o que faz (S/A verde, B amarelo, C laranja, D/F vermelho). Some junto com a janela. Liga e desliga em **Opções > Mapa**. Notas: [exphelper.net](https://exphelper.net).

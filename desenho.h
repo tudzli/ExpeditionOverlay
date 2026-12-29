@@ -109,10 +109,10 @@ static void pintar_rota(HWND janela, const Resultado *q, const float (*icones)[2
         for (int v = y0; v < y1; v++) for (int u = x0; u < x1; u++) if (u < x0 + e || u >= x1 - e || v < y0 + e || v >= y1 - e) misturar(&t, u, v, rot[i].aro, 1);
     }
     GdiFlush();
-    memset(tinta, 0, (size_t)RW * RH);
+    memset(tinta, 0, TAM_BITS);
     for (int y = 0; y < t.h; y++) for (int x = 0; x < t.w; x++) if (t.px[(size_t)y * t.w + x] >> 24) {
         int X = (int)(a + x / s) + ROX, Y = (int)(b + y / s) + ROY;
-        for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) if (X + i >= 0 && Y + j >= 0 && X + i < RW && Y + j < RH) tinta[(size_t)(Y + j) * RW + X + i] = 1;
+        for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) if (X + i >= 0 && Y + j >= 0 && X + i < RW && Y + j < RH) PINTAR_TINTA(tinta, (size_t)(Y + j) * RW + X + i);
     }
     SIZE z = {t.w, t.h}; POINT o = {0, 0}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     UpdateLayeredWindow(janela, NULL, NULL, &z, dc, &o, 0, &bf, ULW_ALPHA);

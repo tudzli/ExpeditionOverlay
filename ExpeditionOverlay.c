@@ -84,7 +84,11 @@ static Painel painel; static Conselho conselho; static int aberto, linha_escolhi
 static int atual = -1; // escolha que pertence ao remnant do painel aberto
 static int palpite; // 1 = a barra não está à vista e foi a memória que disse qual é: pode ser outro altar, então a trava dela não aparece
 static LARGE_INTEGER foto_hora; // quando a última foto inteira foi tirada
-static HDC foto_dc; static HBITMAP foto; static uint8_t *foto_px; static int foto_w, foto_h;
+static uint8_t *foto_px; static int foto_passo, foto_w, foto_h; // foto_px só vale logo depois de fotografar: aponta para a foto da placa de vídeo, sem copiar, ou para o bitmap abaixo; foto_w = maior largura já pedida
+static HDC foto_dc; static HBITMAP foto, foto_nada; static uint8_t *dib_px; static int dib_w, dib_h; static DWORD dib_uso; // só para o BitBlt; dib_uso = última vez que precisou de mais da metade dele
+#ifdef VIGIA // foto pela placa de vídeo; só na parte do exe para AVX2
+#include "quadro.h"
+#endif
 
 static int px(float v) { return (int)(v * esc + .5f); }
 
@@ -353,7 +357,7 @@ static COLORREF aro_reroll(const Barra *b) {
 // Cada barra visível é seguida de perto (watcher). A mais próxima de onde a barra estava há um instante é o mesmo
 // remnant; se as runas mudaram, foi reroll: a escolha antiga sai e a nova entra. Sumiu = só saiu da tela, fica anotada.
 enum { MAX_BARRAS = 8 };
-typedef struct { Barra firme, lida; int vezes, com, sem, chute, id; DWORD quando, chute_quando; Painel lista; } Seguida; // lista = as opções dele, vistas no painel enquanto não tem escolha; firme.n 0 = ainda não confirmada; com, sem = leituras com e sem o ícone do Liquid, nestas runas
+typedef struct { Barra firme, lida; int vezes, com, sem, chute, id; unsigned foto; DWORD quando, chute_quando; Painel lista; } Seguida; // lista = as opções dele, vistas no painel enquanto não tem escolha; firme.n 0 = ainda não confirmada; com, sem = leituras com e sem o ícone do Liquid, nestas runas
 static Seguida seguida[MAX_BARRAS]; static int n_seguidas;
 
 static int iguais(const Barra *a, const Barra *b) { return a->n == b->n && !memcmp(a->runa, b->runa, a->n * sizeof(int)); }
@@ -364,6 +368,10 @@ static int desfeita(const Barra *f, const Barra *b) { return !contem(f->n, f->ru
 static int tirar_do_mapa(const Barra *f); static void escolheu(Seguida *s, int e); static void perdeu_lista(Seguida *s);
 
 static void ler_seguida(Seguida *s, const Barra *b, DWORD agora) {
+#ifdef VIGIA
+    if (qd.px && s->foto == qd.numero) return; // cada foto do vigia conta uma vez por barra
+    s->foto = qd.px ? qd.numero : 0;
+#endif
     s->vezes = iguais(&s->lida, b) && !memcmp(s->lida.ouro, b->ouro, b->n * sizeof(int)) ? s->vezes + 1 : 1;
     if (s->vezes == 1) s->com = s->sem = 0;
     s->lida = *b; s->quando = agora;
@@ -436,7 +444,7 @@ static int fotografar_parte(int x, int y, int w, int h);
 static void seguir(void) { // só um recorte em volta de cada barra conhecida
     Barra todas[MAX_BARRAS]; int n = 0;
     RECT c; GetClientRect(jogo, &c);
-    if (!foto_px || c.bottom != foto_h || foto_w < c.right) return;
+    if (!foto_h || c.bottom != foto_h || foto_w < c.right) return;
     for (int s = 0; s < n_seguidas; s++) {
         const Barra *l = &seguida[s].lida;
         int coberta = 0;
@@ -449,7 +457,7 @@ static void seguir(void) { // só um recorte em volta de cada barra conhecida
         if (x2 > c.right) x2 = c.right;
         if (y2 > foto_h) y2 = foto_h;
         if (x2 - x < 64 || y2 - y < 64 || !fotografar_parte(x, y, x2 - x, y2 - y)) continue;
-        Imagem im = {foto_px + ((size_t)y * foto_w + x) * 4, x2 - x, y2 - y, foto_w * 4};
+        Imagem im = {foto_px + (size_t)y * foto_passo + x * 4, x2 - x, y2 - y, foto_passo};
         Barra b[MAX_BARRAS];
         int k = ler_barras(&im, foto_h, b, MAX_BARRAS);
         for (int i = 0; i < k && n < MAX_BARRAS; i++) {
@@ -501,11 +509,13 @@ static int encaixar_mapa(const Ponto *p, int n) {
     mapa_quando = GetTickCount();
     return melhor;
 }
+static void soltar_contorno(void) { free(contorno.votos); free(contorno.vistos); free(contorno.azul); memset(&contorno, 0, sizeof contorno); }
 static void esquecer_rota(void) { // ilha nova, ou o desenho dos ícones recomeçou: as posições antigas não servem mais
     contorno.quadros = 0; det_ok = falta_det = 0; det_visto[0] = eu_visto[0] = -9999; rota_feita.ok = rota_ligada = 0; postos.n = 0; // a contagem continua valendo: os ícones voltam na próxima foto
     if (!tem_log) memoria_zerar(&postos); // sem o Client.txt não sei se é outra ilha
-    if (contorno.votos) contorno_iniciar(&contorno);
-    if (tinta) memset(tinta, 0, (size_t)RW * RH);
+    if (contorno.votos && calculando) contorno_iniciar(&contorno); // a conta da rota ainda lê
+    else soltar_contorno(); // devolve 8 MB; a próxima foto do mapa pede de novo
+    free(tinta); tinta = NULL;
 }
 static int minhas_janelas(int (*f)[4], int larg) { // onde a foto mostra a mim mesmo, em px; e o minimapa
     int n = 0; POINT o = {0, 0}; ClientToScreen(jogo, &o);
@@ -521,8 +531,7 @@ static int minhas_janelas(int (*f)[4], int larg) { // onde a foto mostra a mim m
 // contorno de cada pedaço novo do mapa, numa foto que já foi tirada para as runas. O detonador é guardado assim que aparece, até trocar de ilha.
 static void aprender_ilha(const Imagem *im) {
     static DWORD det_vez; static unsigned faixa; static float ux, uy; float s = foto_h / 1080.f; int pedido = quer_rota || medir_ate;
-    if (!contorno.votos && !contorno_iniciar(&contorno)) return;
-    if (!tinta) tinta = calloc((size_t)RW * RH, 1);
+    if (!contorno.votos && !contorno_iniciar(&contorno)) { soltar_contorno(); return; } // faltou memória para um dos três: tenta na próxima
     if (quer_rota && (int)(quer_ate - GetTickCount()) > 11880) return; // as etiquetas acabaram de sumir: espera sair da tela
     int novo = (quer_rota && fotos_pedido < 2) || contorno.quadros < (pedido ? 3 : 1) || hypotf(enc_x - ux, enc_y - uy) > (pedido ? 6 : 120) * s;
     if (novo) {
@@ -618,6 +627,20 @@ static double segundos(LARGE_INTEGER de) {
     QueryPerformanceCounter(&t);
     return (double)(t.QuadPart - de.QuadPart) / f.QuadPart;
 }
+static int ler_mapa_ja(int larg) { // a tela inteira; devolve 1 se o mapa está andando
+    float ax = des_x, ay = des_y; LARGE_INTEGER am = medido;
+    int w = fotografar(larg);
+    if (w) {
+        Imagem im = {foto_px, w, foto_h, foto_passo};
+        vel_x = vel_y = 0;
+        ler_mapa(&im); // não achou = mapa fechado, e as etiquetas saem na hora
+        float d = (float)(segundos(am) - segundos(foto_hora));
+        if (mapa_aberto && d > .004f && d < .3f) { vel_x = (des_x - ax) / d; vel_y = (des_y - ay) / d; }
+    }
+    int andando = mapa_aberto && hypotf(vel_x, vel_y) > foto_h / 270.f;
+    if (!andando) vel_x = vel_y = 0;
+    return andando;
+}
 static int seguir_mapa(int larg) {
     static int guia = -1;
     float dt = (float)segundos(medido), px_ = des_x, py_ = des_y;
@@ -631,7 +654,7 @@ static int seguir_mapa(int larg) {
             tentou++;
             LARGE_INTEGER t; QueryPerformanceCounter(&t);
             if (!fotografar_parte(x, y, l, l)) continue;
-            Imagem im = {foto_px + ((size_t)y * foto_w + x) * 4, l, l, foto_w * 4};
+            Imagem im = {foto_px + (size_t)y * foto_passo + x * 4, l, l, foto_passo};
             Ponto q;
             if (!achar_icones(&im, foto_h, &q, 1)) continue;
             float nx = q.x + x - mapa[k].x, ny = q.y + y - mapa[k].y;
@@ -642,16 +665,17 @@ static int seguir_mapa(int larg) {
             des_x = nx; des_y = ny; medido = t; guia = k; achou = 1;
         }
     if (!achou) { // dash, rolamento ou mapa fechado: olha a tela inteira já. O desenho dos ícones acha o mapa a qualquer distância.
-        float ax = des_x, ay = des_y; LARGE_INTEGER am = medido;
-        int w = fotografar(larg);
-        if (w) {
-            Imagem im = {foto_px, w, foto_h, foto_w * 4};
-            vel_x = vel_y = 0;
-            ler_mapa(&im); // não achou = mapa fechado, e as etiquetas saem na hora
-            float d = (float)(segundos(am) - segundos(foto_hora));
-            if (mapa_aberto && d > .004f && d < .3f) { vel_x = (des_x - ax) / d; vel_y = (des_y - ay) / d; }
+#ifdef VIGIA
+        if (qd.dup) { // o vigia está ligado: a foto da placa de vídeo num passo só espera menos que o BitBlt e não pede um bitmap de 8 MB
+            int espera = qd.pedido, andando = -1;
+            if (quadro_pedir(jogo) && quadro_ler() == 1) { andando = ler_mapa_ja(larg); quadro_fechar(); }
+            if (espera && qd.dup) quadro_pedir(jogo); // a foto que o vigia ia ler
+            if (andando >= 0) return andando;
         }
-    } else mapa_quando = GetTickCount();
+#endif
+        return ler_mapa_ja(larg);
+    }
+    mapa_quando = GetTickCount();
     int andando = mapa_aberto && hypotf(vel_x, vel_y) > foto_h / 270.f;
     if (!andando) vel_x = vel_y = 0;
     return andando;
@@ -883,21 +907,41 @@ static void ligar_painel(void) {
 }
 
 // ---------- foto do jogo ----------
+static void soltar_foto(void) {
+    if (foto) { SelectObject(foto_dc, foto_nada); DeleteObject(foto); }
+    foto = NULL; dib_px = NULL; dib_w = dib_h = 0;
+}
+static void soltar_foto_parada(void) { if (foto && dib_w * dib_h > 65536 && GetTickCount() - dib_uso > 5000) soltar_foto(); } // com a foto da placa de vídeo o bitmap grande (8 MB) não serve para nada
+static int caber(int w, int h) { // o bitmap só cresce até o que cada foto pede
+    if (!foto || w > dib_w || h > dib_h) {
+        if (w < dib_w) w = dib_w;
+        if (h < dib_h) h = dib_h;
+        soltar_foto();
+        if (!foto_dc) foto_dc = CreateCompatibleDC(NULL);
+        BITMAPINFO b = {.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB, 0, 0, 0, 0, 0}};
+        foto = CreateDIBSection(foto_dc, &b, DIB_RGB_COLORS, (void **)&dib_px, NULL, 0);
+        if (!foto) return 0;
+        foto_nada = SelectObject(foto_dc, foto); dib_w = w; dib_h = h; dib_uso = GetTickCount();
+    }
+    if (w * h > dib_w * dib_h / 2) dib_uso = GetTickCount();
+    return 1;
+}
 static int fotografar(int w) {
     RECT r; POINT o = {0, 0};
     GetClientRect(jogo, &r); ClientToScreen(jogo, &o);
     if (r.bottom < 600) return 0;
     if (w > r.right) w = r.right;
-    if (w > foto_w || r.bottom != foto_h) { // guarda a maior largura já pedida
-        if (foto) DeleteObject(foto);
-        if (!foto_dc) foto_dc = CreateCompatibleDC(NULL);
-        if (r.bottom != foto_h) { painel.lado = 0; aberto = 0; }
-        foto_w = w; foto_h = r.bottom;
-        BITMAPINFO b = {.bmiHeader = {sizeof(BITMAPINFOHEADER), foto_w, -foto_h, 1, 32, BI_RGB, 0, 0, 0, 0, 0}};
-        foto = CreateDIBSection(foto_dc, &b, DIB_RGB_COLORS, (void **)&foto_px, NULL, 0);
-        if (!foto) { foto_w = foto_h = 0; return 0; }
-        SelectObject(foto_dc, foto);
+    if (r.bottom != foto_h) { painel.lado = 0; aberto = 0; foto_w = 0; foto_h = r.bottom; soltar_foto(); }
+    if (w > foto_w) foto_w = w;
+#ifdef VIGIA
+    Imagem q;
+    if (quadro_do_jogo(jogo, &q) && q.h == foto_h && q.w >= w) { // a foto da placa de vídeo já está aberta
+        foto_px = (uint8_t *)q.px; foto_passo = q.passo; foto_hora = qd.hora;
+        return w;
     }
+#endif
+    if (!caber(w, foto_h)) { foto_w = foto_h = 0; return 0; }
+    foto_px = dib_px; foto_passo = dib_w * 4;
     HDC d = GetDC(NULL);
     QueryPerformanceCounter(&foto_hora);
     BOOL ok = BitBlt(foto_dc, 0, 0, w, foto_h, d, o.x, o.y, SRCCOPY);
@@ -905,10 +949,16 @@ static int fotografar(int w) {
     GdiFlush();
     return ok ? w : 0;
 }
-static int fotografar_parte(int x, int y, int w, int h) { // no mesmo lugar da foto inteira
+static int fotografar_parte(int x, int y, int w, int h) { // foto_px fica como se fosse a foto inteira, mas só este pedaço vale
+#ifdef VIGIA
+    Imagem q;
+    if (quadro_do_jogo(jogo, &q) && x >= 0 && y >= 0 && x + w <= q.w && y + h <= q.h) { foto_px = (uint8_t *)q.px; foto_passo = q.passo; return 1; }
+#endif
+    if (!caber(w, h)) return 0;
+    foto_passo = dib_w * 4; foto_px = dib_px - (ptrdiff_t)y * foto_passo - x * 4;
     POINT o = {0, 0}; ClientToScreen(jogo, &o);
     HDC d = GetDC(NULL);
-    BOOL ok = BitBlt(foto_dc, x, y, w, h, d, o.x + x, o.y + y, SRCCOPY);
+    BOOL ok = BitBlt(foto_dc, 0, 0, w, h, d, o.x + x, o.y + y, SRCCOPY);
     ReleaseDC(NULL, d);
     GdiFlush();
     return ok;
@@ -928,18 +978,18 @@ static void lembrar_tamanho(void) {
 
 static void mostrar_etiquetas(void); static int medir_sozinho(const Imagem *im); static void ler_lista(const Imagem *im);
 static int quer_completa, quer_ja; // pedir a tela inteira; ler de novo já, sem esperar o próximo tique
+static unsigned vez; static int so_painel; // so_painel = o vigia viu o painel abrir: a tela inteira fica para a próxima vez
 static void olhar(void) { // uma leitura
     static uint32_t anterior; static int confirmado;
     RECT c; GetClientRect(jogo, &c);
-    static unsigned vez;
     // A tela inteira só serve para achar barras novas, então vai uma vez a cada três; as conhecidas são do watcher.
-    int completa = (na_ilha || !tem_log) && (vez++ % 3 == 0 || quer_completa), faixa = (int)(c.bottom * .75f);
+    int completa = !so_painel && (na_ilha || !tem_log) && (vez++ % 3 == 0 || quer_completa), faixa = (int)(c.bottom * .75f);
     int estreito = painel.lado && !aberto && !completa && c.bottom == foto_h; // painel fechado: bastam as primeiras casas
     int w = fotografar(completa ? c.right : estreito ? (int)(painel.x0 + painel.lado * 4) : faixa);
     if (!w) return;
     if (completa) quer_completa = 0;
     if (!painel.lado) lembrar_tamanho();
-    Imagem im = {foto_px, w, foto_h, foto_w * 4}, esq = im;
+    Imagem im = {foto_px, w, foto_h, foto_passo}, esq = im;
     if (completa) { Barra b[MAX_BARRAS]; int n = ler_barras(&im, foto_h, b, MAX_BARRAS); acompanhar(b, n, 1); if (com_mapa()) mostrar_etiquetas(); if (com_mapa() || na_ilha) { ler_mapa(&im); if (na_ilha) lembrar_explosivos(&im); achar_cobertos(&im); ligar_mapa(w); if (na_ilha && !quer_rota) { ler_lista(&im); medir_sozinho(&im); } } if (com_mapa()) mostrar_etiquetas(); }
     if (esq.w > faixa) esq.w = faixa;
     Painel antes = painel;
@@ -950,7 +1000,10 @@ static void olhar(void) { // uma leitura
         if (!aberto && e < esq.w) estreita.w = e;
         if (ler(&estreita, foto_h, 0, &painel)) {
             if (!aberto) {
-                if (estreito && (w = fotografar(faixa)) != 0) esq = im = (Imagem){foto_px, w, foto_h, foto_w * 4}; // abriu: a faixa estreita corta as linhas
+                if (estreito) { // abriu: a faixa estreita corta as linhas
+                    if (!(w = fotografar(faixa))) return; // a foto de antes pode já ter sido solta
+                    esq = im = (Imagem){foto_px, w, foto_h, foto_passo};
+                }
                 ler(&esq, foto_h, 0, &painel);
             }
         }
@@ -1044,7 +1097,7 @@ static const wchar_t *nome(int r) { static wchar_t n[4][24]; static int i; i = (
 enum { RUNAS = 1, OPCOES }; // config
 enum { LARG = 340, LARG_CONF = 560, TOPO = 32, AVISO = 58, CHIP_L = 78, CHIP_A = 22, RUNA_A = 23 };
 static int largura(void) { return config == RUNAS ? LARG_CONF : LARG; }
-#define VERSAO L"1.0.2" // o número da versão fica só aqui
+#define VERSAO L"1.0.3" // o número da versão fica só aqui
 // Atualização pelo GitHub: procura ao abrir e pelo botão; baixar e trocar o exe, só pelo clique em Atualizar.
 #include "atualizar.h"
 enum { SEM_ATUALIZACAO, NA_MAIS_NOVA, HA_VERSAO_NOVA, NAO_VERIFICOU };
@@ -1343,7 +1396,8 @@ static void falta_rota(wchar_t *q) { // o que ainda não deu para ver
 }
 static void repintar_rota(void) { // o desenho é uma foto: refaz quando mudam a moeda, o filtro ou as etiquetas
     float ic[MAX_MAPA][2]; static Rotulo rot[MAX_MAPA]; const Resultado *q = &rota_feita;
-    if (!rota_ligada || !q->ok || !tinta) return;
+    if (!rota_ligada || !q->ok) return;
+    if (!tinta && !(tinta = calloc(TAM_BITS, 1))) { rota_ligada = 0; wcscpy(recado, T(L"Faltou memória no PC para calcular", L"The PC ran out of memory for this")); return; }
     memset(rot, 0, sizeof rot); memset(pintada, 0, sizeof pintada); memset(pedida, 0, sizeof pedida); memset(pedindo, 0, sizeof pedindo);
     for (int j = 0; j < n_mapa; j++) {
         const Barra *b = &mapa[j].info; ic[j][0] = mapa[j].x / q->s; ic[j][1] = mapa[j].y / q->s;
@@ -1361,7 +1415,7 @@ static void repintar_rota(void) { // o desenho é uma foto: refaz quando mudam a
 // Você pôs ou desfez explosivo durante a conta? A última foto pode ser de antes: olha o botão mais uma vez.
 static int explosivos_mudaram(const Resultado *q) {
     RECT c; int l, seta = 0, restam = -1;
-    if (IsWindow(jogo) && GetForegroundWindow() == jogo && GetClientRect(jogo, &c) && (l = fotografar(c.right)) != 0) { Imagem im = {foto_px, l, foto_h, foto_w * 4}; restam = ler_contagem(&im, (float)foto_h, &seta); }
+    if (IsWindow(jogo) && GetForegroundWindow() == jogo && GetClientRect(jogo, &c) && (l = fotografar(c.right)) != 0) { Imagem im = {foto_px, l, foto_h, foto_passo}; restam = ler_contagem(&im, (float)foto_h, &seta); }
     return exp_mudou || (restam >= 0 && (restam != q->restam || !seta != !q->seta));
 }
 static void receber_rota(Resultado *q) {
@@ -1378,7 +1432,7 @@ static void receber_rota(Resultado *q) {
 }
 static void apagar_rota(void) {
     quer_rota = rota_ligada = 0; rota_feita.ok = 0; recado[0] = 0;
-    if (tinta) memset(tinta, 0, (size_t)RW * RH);
+    free(tinta); tinta = NULL;
     mostrar_etiquetas(); mudancas++; if (aberto) avaliar();
 }
 static int rota_a_trocar(void) { // linhas que a rota pede para mudar e você ainda não mudou
@@ -1446,7 +1500,7 @@ static int medir_foto(const Imagem *im, float *raio, float *corda) { // raio e c
 static void medir(void) {
     RECT c; GetClientRect(jogo, &c); int w = fotografar(c.right);
     if (!w) return;
-    Imagem im = {foto_px, w, foto_h, foto_w * 4}; float r, a;
+    Imagem im = {foto_px, w, foto_h, foto_passo}; float r, a;
     ler_mapa(&im);
     if (medir_foto(&im, &r, &a) < 6) return;
     if (fabsf(r - med_raio) > .01f * r) { med_raio = r; return; } // vale quando se repete
@@ -1485,10 +1539,13 @@ static int tem_circulo(const Imagem *im) { // olha um pixel a cada 16: o círcul
 }
 static void olhar_atlas(void) { // no refúgio: guarda os afixos do último mapa cuja janela de abrir apareceu
     RECT c; GetClientRect(jogo, &c); int x, w, a, r;
-    if ((!foto_px || foto_h != c.bottom || foto_w < c.right) && !fotografar(c.right)) return;
-    Imagem im = {foto_px, c.right, foto_h, foto_w * 4}; w = foto_h / 9; x = c.right / 2 - w / 2;
-    if (!fotografar_parte(x, 0, w, foto_h / 20) || !atlas_aberto(&im, (float)foto_h)) return; // primeiro só o título
-    if (!fotografar(c.right) || !ler_atlas(&im, (float)foto_h, &a, &r)) return;
+    if (!foto_h || foto_h != c.bottom) return; // olhar() acabou de fotografar; se não deu, fica para a próxima
+    w = foto_h / 9; x = c.right / 2 - w / 2;
+    if (!fotografar_parte(x, 0, w, foto_h / 20)) return;
+    Imagem im = {foto_px, c.right, foto_h, foto_passo};
+    if (!atlas_aberto(&im, (float)foto_h) || !fotografar(c.right)) return; // primeiro só o título
+    im.px = foto_px; im.passo = foto_passo;
+    if (!ler_atlas(&im, (float)foto_h, &a, &r)) return;
     atlas_corda = a; atlas_area = r; atlas_quando = GetTickCount() | 1;
 }
 static void usar_atlas(void) { // ilha nova
@@ -1896,13 +1953,13 @@ static void atualizar(void) {
     } else { ShowWindow(avisos, SW_HIDE); visto = 0; }
 }
 
-enum { T_LER = 1, T_AREA, T_SEGUIR, T_MAPA, T_JA, T_MEDIR, T_ROTA, T_RUMOR, M_BANDEJA = WM_APP };
+enum { T_LER = 1, T_AREA, T_SEGUIR, T_MAPA, T_JA, T_MEDIR, T_ROTA, T_RUMOR, T_VIGIA, T_FOTO, M_BANDEJA = WM_APP };
 
 // Os rumores só são procurados fora dos mapas, com o jogo na frente.
 static int quer_rumores(void) { return usar_rumores && !escondido() && IsWindow(jogo) && !na_ilha && no_refugio && GetForegroundWindow() == jogo; }
 static UINT ritmo_rumor; // 0 = parado
 static void ajustar_rumores(HWND h) {
-    if (!quer_rumores()) { if (ritmo_rumor) KillTimer(h, T_RUMOR); ritmo_rumor = 0; ru_esconder(); }
+    if (!quer_rumores()) { if (ritmo_rumor) KillTimer(h, T_RUMOR); ritmo_rumor = 0; ru_esconder(); if (!no_refugio || escondido()) ru_soltar(); }
     else if (!ritmo_rumor) SetTimer(h, T_RUMOR, ritmo_rumor = RU_PASSO, NULL);
 }
 
@@ -1923,7 +1980,7 @@ static void vigiar_detonacao(HWND h) {
     float s = foto_h / 1080.f;
     if (!na_ilha || detonado || !foto_h || foto_h != c.bottom || foto_w < c.right) return;
     if (!fotografar_parte((int)(c.right - 660 * s), (int)(920 * s), (int)(90 * s), (int)(35 * s))) return; // só o canto do botão
-    Imagem im = {foto_px, c.right, foto_h, foto_w * 4};
+    Imagem im = {foto_px, c.right, foto_h, foto_passo};
     int d = ler_detonador(&im, (float)foto_h);
     if (d == 1) armado = 1; else if (d == 3) armado = 0;
     apagadas = d == 2 && armado ? apagadas + 1 : 0;
@@ -1939,6 +1996,16 @@ static void mudar_tamanho(int novo) {
     atualizar(); // ajusta a altura antes de guardar o lugar
     salvar();
 }
+
+static void depois_de_olhar(HWND h, int era, unsigned tinha) {
+    if (quer_ja) { quer_ja = 0; SetTimer(h, T_JA, 50, NULL); }
+    if (com_mapa() && mapa_aberto && !ligado_mapa) SetTimer(h, T_MAPA, 15, NULL);
+    if (n_seguidas && !seguindo) seguindo = SetTimer(h, T_SEGUIR, watcher, NULL) != 0;
+    if (aberto || era || mudancas != tinha) atualizar();
+}
+#ifdef VIGIA
+#include "vigia.h"
+#endif
 
 #include "abertura.h"
 
@@ -1973,8 +2040,17 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (!IsWindow(jogo)) { jogo = FindWindowW(NULL, L"Path of Exile 2"); aberto = 0; }
             if (jogo) { ajustar_tela(); ler_area(); }
             ajustar_ritmo(h);
+#ifdef VIGIA
+            ajustar_vigia(h);
+#endif
+            soltar_foto_parada();
+            if (detonado && !na_ilha && !calculando) soltar_contorno(); // já não há rota a fazer
             ajustar_rumores(h);
             atualizar();
+#ifdef VIGIA
+        } else if (w == T_VIGIA) { vigia_pedir(h);
+        } else if (w == T_FOTO) { KillTimer(h, T_FOTO); vigia_olhar(h);
+#endif
         } else if (w == T_RUMOR) {
             if (!quer_rumores()) ajustar_rumores(h); // some na hora em que o jogo sai da frente
             else { UINT novo = olhar_rumores(); if (novo != ritmo_rumor) SetTimer(h, T_RUMOR, ritmo_rumor = novo, NULL); }
@@ -1982,7 +2058,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             static UINT passo; static unsigned vez;
             RECT c; GetClientRect(jogo, &c);
             if (!com_mapa() || !mapa_aberto || !IsWindow(jogo) || GetForegroundWindow() != jogo) { KillTimer(h, T_MAPA); ligado_mapa = 0; mostrar_etiquetas(); return 0; }
-            if (!foto_px || c.bottom != foto_h || c.right > foto_w) return 0;
+            if (!foto_h || c.bottom != foto_h || c.right > foto_w) return 0;
             if (!ligado_mapa) { ligado_mapa = 1; passo = 0; }
             // Fotografar é o que pesa no jogo: mede 10 vezes por segundo e, entre uma medida e outra, move pela velocidade.
             // Mapa fechado: não fotografa nada; a leitura completa avisa quando ele abrir.
@@ -1994,7 +2070,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         } else if (w == T_ROTA) { // depois do Gerar rota: olha o mapa até ter tudo, por no máximo 12 s
             if (quer_rota && !calculando && GetForegroundWindow() == jogo) {
                 RECT c; GetClientRect(jogo, &c); int l = fotografar(c.right); // o desenho antigo já saiu da tela
-                if (l) { Imagem im = {foto_px, l, foto_h, foto_w * 4}; ler_mapa(&im); lembrar_explosivos(&im); achar_cobertos(&im); ligar_mapa(l); ler_lista(&im); int falta = medir_sozinho(&im) && (int)(quer_ate - GetTickCount()) > 9000; if (mapa_aberto && !falta) pedir_rota(&im); }
+                if (l) { Imagem im = {foto_px, l, foto_h, foto_passo}; ler_mapa(&im); lembrar_explosivos(&im); achar_cobertos(&im); ligar_mapa(l); ler_lista(&im); int falta = medir_sozinho(&im) && (int)(quer_ate - GetTickCount()) > 9000; if (mapa_aberto && !falta) pedir_rota(&im); }
             }
             if (quer_rota && !calculando && (int)(GetTickCount() - quer_ate) > 0) {
                 int aqui = quer_aqui; quer_rota = quer_aqui = 0; falta_rota(recado);
@@ -2012,6 +2088,9 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             atualizar();
         } else if (w == T_SEGUIR) {
             if (!n_seguidas || !IsWindow(jogo) || GetForegroundWindow() != jogo) { KillTimer(h, T_SEGUIR); seguindo = 0; mostrar_etiquetas(); return 0; }
+#ifdef VIGIA
+            if (vigiando) return 0; // as barras são seguidas na foto do vigia
+#endif
             unsigned tinha = mudancas;
             RECT c; GetClientRect(jogo, &c);
             if (n_seguidas) seguir();
@@ -2020,13 +2099,13 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         } else if (w == T_LER || w == T_JA) {
             if (w == T_JA) KillTimer(h, T_JA);
             if (!IsWindow(jogo) || GetForegroundWindow() != jogo) return 0;
+#ifdef VIGIA
+            if (vigiando) { vigia_leitura(h, w == T_LER); return 0; } // na próxima foto do vigia
+#endif
             int era = aberto; unsigned tinha = mudancas;
             olhar();
             if (no_refugio) olhar_atlas();
-            if (quer_ja) { quer_ja = 0; SetTimer(h, T_JA, 50, NULL); }
-            if (com_mapa() && mapa_aberto && !ligado_mapa) SetTimer(h, T_MAPA, 15, NULL);
-            if (n_seguidas && !seguindo) seguindo = SetTimer(h, T_SEGUIR, watcher, NULL) != 0;
-            if (aberto || era || mudancas != tinha) atualizar();
+            depois_de_olhar(h, era, tinha);
             if (w == T_LER) vigiar_detonacao(h);
         }
         return 0;

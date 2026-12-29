@@ -7,7 +7,7 @@
 #include <math.h>
 typedef struct { const uint8_t *px; int w, h, passo; } Imagem;
 #define GERANDO_RUMORES
-#include "rumores.h"
+#include "hoje/rumores.h"
 static Imagem abrir(const char *nome) {
     FILE *f = fopen(nome, "rb"); uint8_t h[54]; Imagem im = {0};
     if (!f || fread(h, 1, 54, f) != 54 || h[28] != 32) { fprintf(stderr, "BMP de 32 bits esperado: %s\n", nome); exit(1); }

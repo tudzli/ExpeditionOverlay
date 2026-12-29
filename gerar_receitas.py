@@ -1,6 +1,6 @@
 # Gera receitas.h a partir de recipes.json (github.com/iulicafarafrica/PathOfExpedition2, licença MIT).
 import json,sys,re,collections
-N=re.findall(r'"(\w+)"',re.search(r'nome_runa\[[^\]]*\]\s*=\s*\{(.*?)\}',open('modelos.h').read()+open('nucleo.h').read(),re.S).group(1))
+N=re.findall(r'"(\w+)"',re.search(r'nome_runa\[[^\]]*\]\s*=\s*\{(.*?)\}',open('modelos.h').read()+open('hoje/nucleo.h').read(),re.S).group(1))
 g=collections.OrderedDict()
 for r in json.load(open(sys.argv[1])):
     k=tuple(x.replace(' Rune','') for x in r['runes'])

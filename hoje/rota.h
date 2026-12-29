@@ -7,6 +7,8 @@
 #include "afixos.h"
 enum { RW = 2600, RH = 1700, ROX = 340, ROY = 310, MAX_REM = 16, MAX_CAND = MAX_REM * 9 + 1, MAX_EXP = 99, SEM = 255 }; // MAX_EXP só dimensiona as tabelas: quem manda é o número do botão do jogo. SEM = não há caminho
 typedef struct { uint8_t *votos, *vistos, *azul; int quadros; } Contorno;
+enum { TAM_BITS = RW * RH };
+#define PINTAR_TINTA(t, k) ((t)[k] = 1)
 typedef struct { float x, y; int n, ouro_n; int runa[MAX_CASAS], ouro[MAX_CASAS]; float valor; } Remanescente; // valor em divines, 0 = sem preço
 typedef struct { float x, y; int rem; } Explosivo; // rem = quais remnants ele estoura (bits); 0 = só ligação
 typedef struct { float x, y; int perna; } PontoRota;
