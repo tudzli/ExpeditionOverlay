@@ -33,7 +33,7 @@ No refúgio ou na cidade, com a janelinha **Uncharted Waters / Island Rumours** 
 Nove frases foram conferidas em prints reais: `It's dry at least`, `Cold as ice`, `Nothin' to drink`, `Sulphite!`, `Bleak and awful`, `End of the circle`, `Endless cliffs`, `Warm but risky` e `Unknown ruins`. As outras onze são lidas montando a frase com letras recortadas dessas nove. Na dúvida aparece um `?` cinza, e um recorte pequeno daquela linha é guardado na pasta `rumores`, dentro da pasta de dados (até 30 arquivos); nada é enviado. Nota e texto podem ser mudados no `rumores.txt` da pasta de dados (criado na primeira vez que a janela aparece); uma frase acrescentada ali também é tentada letra por letra. Os rumores precisam do registro `Client.txt` do jogo, que diz ao programa que você está fora de um mapa.
 
 ## Três tamanhos
-Os três botões no topo trocam o tamanho com um clique; **Runas** e **Opções** funcionam em todos e, ao fechar, voltam ao tamanho escolhido. O programa reabre no último tamanho e lugar.
+Em **Opções > Programa** dá para ajustar o tamanho (90% a 150%) e a transparência (0% a 40%) do painel; o botão direito no ícone perto do relógio abre Mostrar, Runas, Opções e Sair; na primeira abertura aparece um guia curto. Os três botões no topo trocam o tamanho com um clique; **Runas** e **Opções** funcionam em todos e, ao fechar, voltam ao tamanho escolhido. O programa reabre no último tamanho e lugar.
 
 | Tamanho | O que aparece |
 |---|---|

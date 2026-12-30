@@ -65,7 +65,7 @@ The **Runes** button opens five lists: **Always, Good, Normal, Unwanted, Banned*
 | Banned | Toxic, Adaptive, Prismatic, Protective, Cyclonic |
 
 ### Map labels (on by default)
-With the map open, each known Remnant gets a label with its reward value (`~` = built-in reference price, `?` = unknown), its number of runes (green from 7 up) and its propagating runes (3-letter names or icons). The value turns gold when it reaches your filter.
+With the map open, each known Remnant gets a label with its reward value (`~` = built-in reference price, `?` = unknown), its number of runes (on a green background from 7 up) and its propagating runes (3-letter names or icons). The label gets a gold background when the value reaches your filter, and low values are dimmed.
 
 An **outline** around a label means you can still change that Remnant. It only appears after you have opened that Remnant's panel and the program has seen that it is not locked:
 
@@ -109,9 +109,11 @@ The three buttons at the top switch size with one click; **Runes** and **Options
 |---|---|
 | **Full** (three lines) | Everything: rune advice, propagating runes, route generator, hideout prices. |
 | **Essential** (two lines) | Status bar and, during an Expedition, a short route bar: **Generate route**, **Clear** and `8/8 · value`. Warnings and **Standing at the Detonator** appear only when needed. |
-| **Minimum** (one line) | A single bar. No route generator: switching to it erases a drawn route. |
+| **Minimum** (one line) | A single bar with a short summary, or the reason when the dot is orange. No route generator: switching to it erases a drawn route. |
 
 - Rune labels over the game and Atlas rumours keep working in all three sizes, so screen reading continues in Minimum too.
+- **Options > Program** sets the panel size (90% to 150%) and transparency (0% to 40%). A short setup guide appears on the first run.
+- Right-click the tray icon for Show, Runes, Options and Exit.
 - The status dot is green when all is well, orange when something needs attention and grey while waiting for the game.
 - The tray icon (next to the Windows clock) brings the panel back after a detonation; when the panel is visible, clicking it shows or hides the rune lists.
 - **X** closes the program.

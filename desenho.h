@@ -1,7 +1,7 @@
 // Desenho da rota: uma janela transparente com o caminho pronto; andar no mapa só muda a janela de lugar.
 enum { MAX_ICONES = 32 };
 typedef struct { Rota r; Pedido p; float s, det[2]; int ok, sem_memoria, postos, restam, seta, budget, idx[MAX_REM]; } Resultado; // postos = explosivos já no mapa; restam e seta = o botão do jogo na partida (-1 = não li); budget = quantos dava para usar; idx = qual ícone do mapa é cada remnant
-typedef struct { wchar_t t[24]; COLORREF c; } Pedaco;
+typedef struct { wchar_t t[24]; COLORREF c; int cheio; } Pedaco; // cheio = fundo na cor e letra preta
 typedef struct { Pedaco valor, r[MAX_CASAS + 1]; int nr; COLORREF aro; } Rotulo; // o que se escreve em cima de um remnant: valor, e embaixo "6 Rag Reb"
 static const COLORREF cor_perna[8] = {RGB(255, 214, 70), RGB(90, 200, 255), RGB(255, 140, 90), RGB(190, 150, 255), RGB(120, 230, 140), RGB(255, 120, 190), RGB(120, 240, 235), RGB(240, 240, 240)};
 typedef struct { uint32_t *px; int w, h; } Tela32; // BGRA pré-multiplicado
@@ -38,17 +38,17 @@ static void numero(Tela32 *t, float x, float y, float raio, int n, COLORREF c) {
     SelectObject(dc, g); SelectObject(dc, v); DeleteObject(f); DeleteObject(m); DeleteDC(dc);
 }
 // Uma linha de pedaços coloridos sobre fundo escuro, centrada em x, com o pé em y. Devolve a altura; *larg = a largura.
-static float linha_texto(Tela32 *t, float x, float y, float s, const Pedaco *p, int n, int *larg) {
-    enum { W = 320, H = 40 }; float alt = 15 * s;
+static float linha_texto(Tela32 *t, float x, float y, float s, const Pedaco *p, int n, int tam, int *larg) { // tam = altura da letra
+    enum { W = 320, H = 40 }; float alt = (tam + 4) * s;
     HDC dc = CreateCompatibleDC(NULL); BITMAPINFO b = {.bmiHeader = {sizeof(BITMAPINFOHEADER), W, -H, 1, 32, BI_RGB, 0, 0, 0, 0, 0}}; uint32_t *q;
     HBITMAP m = CreateDIBSection(dc, &b, DIB_RGB_COLORS, (void **)&q, NULL, 0); HGDIOBJ v = SelectObject(dc, m);
-    HFONT f = CreateFontW(-(int)(11 * s + .5f), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI"); HGDIOBJ g = SelectObject(dc, f);
+    HFONT f = CreateFontW(-(int)(tam * s + .5f), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI"); HGDIOBJ g = SelectObject(dc, f);
     memset(q, 0, W * H * 4); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(255, 255, 255));
     int fim[MAX_CASAS + 1], X = (int)(4 * s); SIZE z;
-    for (int i = 0; i < n; i++) { int l = (int)wcslen(p[i].t); GetTextExtentPoint32W(dc, p[i].t, l, &z); TextOutW(dc, X, ((int)alt - z.cy) / 2, p[i].t, l); fim[i] = X += z.cx + (int)(4 * s); }
+    for (int i = 0; i < n; i++) { int l = (int)wcslen(p[i].t); GetTextExtentPoint32W(dc, p[i].t, l, &z); TextOutW(dc, X, ((int)alt - z.cy) / 2, p[i].t, l); fim[i] = X + z.cx + (int)(3 * s); X += z.cx + (int)((p[i].cheio ? 7 : 4) * s); }
     GdiFlush(); if (X > W) X = W;
     int x0 = (int)(x - X / 2.f), y0 = (int)(y - alt);
-    for (int j = 0; j < (int)alt && j < H; j++) for (int i = 0, k = 0; i < X; i++) { while (k < n - 1 && i >= fim[k]) k++; misturar(t, x0 + i, y0 + j, RGB(20, 20, 26), .88f); misturar(t, x0 + i, y0 + j, p[k].c, ((q[j * W + i] >> 8) & 255) / 255.f); }
+    for (int j = 0; j < (int)alt && j < H; j++) for (int i = 0, k = 0; i < X; i++) { while (k < n - 1 && i >= fim[k]) k++; int c = p[k].cheio; misturar(t, x0 + i, y0 + j, c ? p[k].c : RGB(20, 20, 26), c ? 1 : .88f); misturar(t, x0 + i, y0 + j, c ? 0 : p[k].c, ((q[j * W + i] >> 8) & 255) / 255.f); }
     SelectObject(dc, g); SelectObject(dc, v); DeleteObject(f); DeleteObject(m); DeleteDC(dc);
     *larg = X; return (float)(int)alt;
 }
@@ -94,7 +94,7 @@ static void pintar_rota(HWND janela, const Resultado *q, const float (*icones)[2
         float X = alvo[i][0], Y = alvo[i][1], mx = 0, my = 0, folga = -1e9f;
         for (int k = 0; k < 24; k++) {
             float R = k < 12 ? 19 : 26, x = X + R * cosf(k * .5236f + .6f), y = Y + R * sinf(k * .5236f + .6f), f = 6 - k * .1f;
-            for (int j = 0; j < ni; j++) if (*rot[j].valor.t) { float e = rot[j].nr ? 40 : 25; if (y < icones[j][1] + 1 && y > icones[j][1] - 2 - e && fabsf(x - icones[j][0]) < 36) f -= 8; } // ali vai o texto
+            for (int j = 0; j < ni; j++) if (*rot[j].valor.t) { float e = rot[j].nr ? 42 : 27; if (y < icones[j][1] + 1 && y > icones[j][1] - 2 - e && fabsf(x - icones[j][0]) < 36) f -= 8; } // ali vai o texto
             for (int j = 0; j < no; j++) { float d = hypotf(ocup[j][0] - x, ocup[j][1] - y) - ocup[j][2] - 10; if (d < 0) f += d * 2; }
             if (f > folga) { folga = f; mx = x; my = y; }
         }
@@ -102,8 +102,8 @@ static void pintar_rota(HWND janela, const Resultado *q, const float (*icones)[2
     }
     for (int i = 0; i < ni; i++) if (*rot[i].valor.t) { // por último: o texto fica por cima das linhas
         float x = TX(icones[i][0]), pe = TY(icones[i][1] - 9), y = pe; int l1 = 0, l2 = 0;
-        if (rot[i].nr) y -= linha_texto(&t, x, y, s, rot[i].r, rot[i].nr, &l1);
-        float topo = y - linha_texto(&t, x, y, s, &rot[i].valor, 1, &l2);
+        if (rot[i].nr) y -= linha_texto(&t, x, y, s, rot[i].r, rot[i].nr, 11, &l1);
+        float topo = y - linha_texto(&t, x, y, s, &rot[i].valor, 1, 13, &l2);
         if (!rot[i].aro) continue;
         int e = s < 1.25f ? 2 : (int)(2 * s + .5f), l = l1 > l2 ? l1 : l2, x0 = (int)(x - l / 2.f) - e, x1 = x0 + l + 2 * e, y0 = (int)topo - e, y1 = (int)pe; // em volta; embaixo vai por dentro, para não descer sobre o ícone
         for (int v = y0; v < y1; v++) for (int u = x0; u < x1; u++) if (u < x0 + e || u >= x1 - e || v < y0 + e || v >= y1 - e) misturar(&t, u, v, rot[i].aro, 1);

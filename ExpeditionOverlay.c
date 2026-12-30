@@ -23,6 +23,7 @@ static int ingles; // idioma dos textos; os nomes de runas e recompensas ficam c
 #define FUNDO   RGB(24, 24, 28)
 #define APAGADA RGB(46, 46, 54)
 #define VERDE   RGB(90, 210, 120)
+#define VERDE_FUNDO RGB(118, 186, 122) // fundo cheio perto do mapa: menos vivo que o círculo de colocar explosivo, que é achado pela cor
 #define LARANJA RGB(255, 150, 60)
 #define CHAVE   RGB(255, 0, 255) // cor transparente da janela de avisos
 
@@ -51,8 +52,10 @@ static Regras regras = {.reroll_ate = 5, .grande_de = 7, .div_min = 1};
 static int lista[N_CATEGORIAS][N_RUNAS], tam[N_CATEGORIAS]; // runas de cada categoria, em ordem de prioridade
 
 static HWND tela, avisos, jogo;
-static HFONT fonte, fonte_grande, fonte_mini;
+static HFONT fonte, fonte_grande, fonte_mini, fonte_valor;
 static float esc = 1; // tamanho da interface: 1 = jogo em 1080p
+static float esc_p = 1; static HFONT fonte_p, fonte_grande_p; static int alt_tela = 1080; // tamanho só do painel
+static int painel_pct = 100, transp; // Opções > Programa; 100 e 0 = como sempre foi
 static float dir_rel, topo_rel; // lugar da janela, em alturas do jogo
 static char ini[MAX_PATH];
 enum { MAX_MAPA = 32 };
@@ -190,6 +193,8 @@ static void salvar(void) {
     snprintf(t, sizeof t, "%ld", lugar_janela.x); WritePrivateProfileStringA("janela", "x", t, ini);
     snprintf(t, sizeof t, "%ld", lugar_janela.y); WritePrivateProfileStringA("janela", "y", t, ini);
     snprintf(t, sizeof t, "%d", tamanho); WritePrivateProfileStringA("janela", "tamanho", t, ini);
+    snprintf(t, sizeof t, "%d", painel_pct); WritePrivateProfileStringA("janela", "escala", t, ini);
+    snprintf(t, sizeof t, "%d", transp); WritePrivateProfileStringA("janela", "transparencia", t, ini);
 }
 // A 1.0.0 gravava "pt" sozinha: na primeira abertura sobre um ini antigo o idioma passa para inglês, uma vez só.
 // idioma_v marca que já foi feito; daí em diante vale o que for escolhido em Options > Program.
@@ -197,16 +202,23 @@ static void migrar_idioma(void) {
     if (GetPrivateProfileIntA("regras", "idioma_v", 0, ini)) return;
     if (WritePrivateProfileStringA("regras", "idioma", "en", ini)) WritePrivateProfileStringA("regras", "idioma_v", "1", ini);
 }
-static void carregar(void) {
+static void carregar_listas(int do_ini) { // do_ini = 0: as listas de fábrica
     int posta[N_RUNAS] = {0};
     char t[1024];
+    memset(tam, 0, sizeof tam);
     for (int c = 0; c < N_CATEGORIAS; c++) {
-        GetPrivateProfileStringA("runas", chave[c], padrao[c], t, sizeof t, ini);
+        if (do_ini) GetPrivateProfileStringA("runas", chave[c], padrao[c], t, sizeof t, ini); else strcpy(t, padrao[c]);
         for (char *p = strtok(t, ", "); p; p = strtok(NULL, ", "))
             for (int r = 0; r < N_RUNAS; r++)
                 if (!posta[r] && !_stricmp(p, nome_runa[r])) { posta[r] = 1; lista[c][tam[c]++] = r; }
     }
     for (int r = 0; r < N_RUNAS; r++) if (!posta[r]) lista[NORMAL][tam[NORMAL]++] = r;
+}
+static void carregar(void) {
+    char t[1024];
+    carregar_listas(1);
+    painel_pct = GetPrivateProfileIntA("janela", "escala", 100, ini); if (painel_pct < 90 || painel_pct > 150) painel_pct = 100;
+    transp = GetPrivateProfileIntA("janela", "transparencia", 0, ini); if (transp < 0 || transp > 40) transp = 0;
     regras.reroll_ate = GetPrivateProfileIntA("regras", "reroll_ate", 5, ini);
     regras.grande_de = GetPrivateProfileIntA("regras", "grande_de", 7, ini);
     GetPrivateProfileStringA("regras", "idioma", "en", t, sizeof t, ini); ingles = _stricmp(t, "pt") != 0; // inglês é o padrão; só o que está salvo como pt muda
@@ -1088,16 +1100,26 @@ static void bloco(HDC dc, RECT r, const wchar_t *texto, COLORREF fundo, COLORREF
     SetBkColor(dc, fundo);
     ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &r, NULL, 0, NULL);
     SetTextColor(dc, letra);
+    HFONT menor = NULL; HGDIOBJ f = NULL; LOGFONTW l; SIZE z; // não coube (telas pequenas): letra um pouco menor
+    while (*texto && GetTextExtentPoint32W(dc, texto, (int)wcslen(texto), &z) && z.cx > r.right - r.left && GetObjectW(GetCurrentObject(dc, OBJ_FONT), sizeof l, &l) && l.lfHeight < -9) {
+        l.lfHeight++; HFONT n = CreateFontIndirectW(&l); if (!n) break; HGDIOBJ a = SelectObject(dc, n);
+        if (menor) DeleteObject(menor); else f = a;
+        menor = n;
+    }
     DrawTextW(dc, texto, -1, &r, alinhar | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    if (menor) { SelectObject(dc, f); DeleteObject(menor); }
+}
+static COLORREF mistura(COLORREF a, COLORREF b, int p) { // p% de a, o resto de b
+    return RGB((GetRValue(a) * p + GetRValue(b) * (100 - p)) / 100, (GetGValue(a) * p + GetGValue(b) * (100 - p)) / 100, (GetBValue(a) * p + GetBValue(b) * (100 - p)) / 100);
 }
 #include "rumores_tela.h"
 
 static const wchar_t *nome(int r) { static wchar_t n[4][24]; static int i; i = (i + 1) & 3; mbstowcs(n[i], nome_runa[r], 24); return n[i]; }
 
-enum { RUNAS = 1, OPCOES }; // config
-enum { LARG = 340, LARG_CONF = 560, TOPO = 32, AVISO = 58, CHIP_L = 78, CHIP_A = 22, RUNA_A = 23 };
+enum { RUNAS = 1, OPCOES, GUIA }; // config; GUIA = o guia de primeiro uso
+enum { LARG = 340, LARG_CONF = 560, TOPO = 32, AVISO = 58, CHIP_A = 22, RUNA_A = 23 };
 static int largura(void) { return config == RUNAS ? LARG_CONF : LARG; }
-#define VERSAO L"1.0.3" // o número da versão fica só aqui
+#define VERSAO L"1.1.0" // o número da versão fica só aqui
 // Atualização pelo GitHub: procura ao abrir e pelo botão; baixar e trocar o exe, só pelo clique em Atualizar.
 #include "atualizar.h"
 enum { SEM_ATUALIZACAO, NA_MAIS_NOVA, HA_VERSAO_NOVA, NAO_VERIFICOU };
@@ -1116,44 +1138,79 @@ static int n_chips(int *r) {
     return n;
 }
 static RECT caixa(float x, float y, float w, float h) { return (RECT){px(x), px(y), px(x + w), px(y + h)}; }
-static RECT chip(int i) { int col = (largura() - 16 + 4) / (CHIP_L + 4); return caixa(8 + i % col * (CHIP_L + 4), TOPO + AVISO + 20 + i / col * (CHIP_A + 4), CHIP_L, CHIP_A); }
-static int tem_rota(void) { return na_ilha && config != OPCOES && tamanho != MINIMO; } // a barra de rota está na tela
+// O painel tem o seu próprio tamanho (Opções, Programa); etiquetas, avisos e rumores seguem só o do jogo.
+static int pp(float v) { return (int)(v * esc_p + .5f); }
+static RECT cp(float x, float y, float w, float h) { return (RECT){pp(x), pp(y), pp(x + w), pp(y + h)}; }
+static RECT chip[N_RUNAS]; // onde está cada runa do "Já propagam"
+static int arrumar_chips(const int *r, int n) { // cada uma com a largura do nome; devolve quantas fileiras
+    static int antes[N_RUNAS], n_antes = -1, larg, fileiras; static float escala;
+    if (n == n_antes && larg == largura() && escala == esc_p && !memcmp(antes, r, n * sizeof *r)) return fileiras;
+    memcpy(antes, r, n * sizeof *r); n_antes = n; larg = largura(); escala = esc_p; fileiras = n > 0;
+    HDC dc = CreateCompatibleDC(NULL); HGDIOBJ f = SelectObject(dc, fonte_p); int x = pp(8), y = TOPO + AVISO + 20;
+    for (int i = 0; i < n; i++) {
+        const wchar_t *t = nome(r[i]); SIZE z; GetTextExtentPoint32W(dc, t, (int)wcslen(t), &z);
+        int w = z.cx + pp(17);
+        if (x + w > pp(larg - 8)) { x = pp(8); y += CHIP_A + 4; fileiras++; }
+        chip[i] = (RECT){x, pp(y), x + w, pp(y + CHIP_A)}; x += w + pp(4);
+    }
+    SelectObject(dc, f); DeleteDC(dc);
+    return fileiras;
+}
+static int parado(void) { return !config && !na_ilha && (tem_log || !IsWindow(jogo)) && !n_escolhas && !aberto; } // fora da ilha e sem nada lido: só o próximo passo
+static int tem_rota(void) { return na_ilha && config != OPCOES && config != GUIA && tamanho != MINIMO; } // a barra de rota está na tela
 static int rota_a_trocar(void);
 static int aviso_rota(void) { return medir_ate || calculando || quer_rota || *recado || (rota_ligada && (rota_velha || rota_feita.restam > MAX_EXP || rota_a_trocar())); }
 static int faixa_versao(void) { return atualizacao == HA_VERSAO_NOVA && refugio() ? 30 : 0; } // aviso de versão nova no Refúgio
-static int base_rota(void) { if (tamanho != INTEIRO) return TOPO; if (refugio()) return TOPO + 82 + faixa_versao(); int r[N_RUNAS], n = n_chips(r), col = (largura() - 12) / (CHIP_L + 4); return TOPO + AVISO + 20 + (n ? (n + col - 1) / col : 1) * (CHIP_A + 4) + 6; }
+static int base_rota(void) { if (tamanho != INTEIRO) return TOPO; if (refugio()) return TOPO + 82 + faixa_versao(); if (parado()) return TOPO + AVISO; int r[N_RUNAS], n = n_chips(r); return TOPO + AVISO + 20 + arrumar_chips(r, n) * (CHIP_A + 4) + 6; }
 static int base_config(void) { // onde começam as listas de runas
     if (tamanho == INTEIRO) return base_rota() + (na_ilha ? 76 + 30 * falta_det : 0); // na ilha: a linha do Gerar rota
     return TOPO + (tamanho == ESSENCIAL && na_ilha ? 32 + (aviso_rota() ? 20 : 0) + 30 * falta_det : 0);
 }
 static RECT botao_rota(int i) { // gerar, apagar
-    if (tamanho == ESSENCIAL) return i ? caixa(130, TOPO, 66, 26) : caixa(8, TOPO, 118, 26); // sobra lugar para o resumo
-    return i ? caixa(LARG - 106, base_rota(), 98, 26) : caixa(8, base_rota(), LARG - 118, 26);
+    if (tamanho == ESSENCIAL) return i ? cp(130, TOPO, 66, 26) : cp(8, TOPO, 118, 26); // sobra lugar para o resumo
+    return i ? cp(LARG - 106, base_rota(), 98, 26) : cp(8, base_rota(), LARG - 118, 26);
 }
-static RECT botao_det(void) { return caixa(8, tamanho == ESSENCIAL ? TOPO + 30 + (aviso_rota() ? 20 : 0) : base_rota() + 74, LARG - 16, 26); } // só aparece quando a rota falhou por não ver o detonador
+static RECT botao_det(void) { return cp(8, tamanho == ESSENCIAL ? TOPO + 30 + (aviso_rota() ? 20 : 0) : base_rota() + 74, LARG - 16, 26); } // só aparece quando a rota falhou por não ver o detonador
 enum { COL_L = (LARG_CONF - 16 - 4 * 6) / 5 };
-static RECT runa_config(int c, int i) { return caixa(8 + c * (COL_L + 6), base_config() + 44 + i * (RUNA_A + 2), COL_L, RUNA_A); }
+static RECT runa_config(int c, int i) { return cp(8 + c * (COL_L + 6), base_config() + 60 + i * (RUNA_A + 2), COL_L, RUNA_A); }
+enum { GUIA_A = TOPO + 228 };
+static RECT botao_guia(void) { return cp(10, GUIA_A - 34, LARG - 20, 26); }
 static int altura(void) {
     if (!config) return tamanho == INTEIRO ? base_config() - 2 : base_config();
-    if (config == OPCOES) return (int[]){254, 240, 290, 194}[aba] + (aba == ABA_PROGRAMA && atualizacao ? 48 : 0);
+    if (config == OPCOES) return (int[]){254, 240, 290, 252}[aba] + (aba == ABA_PROGRAMA && atualizacao ? 48 : 0);
+    if (config == GUIA) return GUIA_A;
     int m = 0;
     for (int c = 0; c < N_CATEGORIAS; c++) if (tam[c] > m) m = tam[c];
-    return base_config() + 44 + (m + 1) * (RUNA_A + 2) + 6;
+    return base_config() + 60 + (m + 1) * (RUNA_A + 2) + 36;
 }
-static RECT botao(int i) { static const int w[] = {22, 54, 42}, d[] = {28, 146, 191}; return caixa(largura() - d[i], 5, w[i], 22); } // X, Opções, Runas
-static RECT botao_tamanho(int i) { return caixa(largura() - 88 + i * 19, 5, 18, 22); } // inteiro, essencial, mínimo
-static RECT botao_zerar(void) { return caixa(largura() - 100, TOPO + AVISO - 2, 92, 20); } // ao lado do "Já propagam"
-static RECT botao_aba(int i) { return caixa(8 + i * 82, TOPO + 2, 78, 26); }
-static RECT botao_idioma(int i) { return caixa(10 + i * 162, 92, 158, 24); } // português, inglês
-static RECT botao_versao(void) { return caixa(172, 130, 158, 24); } // procurar ou instalar atualização
-static RECT botao_pasta(void) { return caixa(10, atualizacao ? 204 : 156, 320, 24); } // abrir a pasta de dados
-static RECT botao_faixa(void) { return caixa(largura() - 108, TOPO + 4, 98, 24); } // Atualizar, na faixa do Refúgio
-static RECT botao_preco(void) { return caixa(largura() - 108, TOPO + 4 + faixa_versao(), 98, 24); }
-static RECT opcao(int i) { // etiquetas, runas na etiqueta, atualizar preços, moeda, tipo de rota, medir, rumores
-    static const int a[] = {ABA_MAPA, ABA_MAPA, ABA_PRECOS, ABA_PRECOS, ABA_ROTA, ABA_ROTA, ABA_MAPA}, y[] = {70, 128, 166, 70, 70, 240, 186};
-    if (a[i] != aba) return (RECT){0};
-    return i == 2 ? caixa(212, y[i], 118, 24) : caixa(232, y[i], 98, 24);
+static RECT botao(int i) { static const int w[] = {22, 54, 42}, d[] = {28, 146, 191}; return cp(largura() - d[i], 5, w[i], 22); } // X, Opções, Runas
+static RECT botao_tamanho(int i) { return cp(largura() - 88 + i * 19, 5, 18, 22); } // inteiro, essencial, mínimo
+static RECT botao_zerar(void) { return cp(largura() - 100, TOPO + AVISO - 2, 92, 20); } // ao lado do "Já propagam"
+static RECT botao_aba(int i) { return cp(8 + i * 82, TOPO + 2, 78, 26); }
+static RECT botao_idioma(int i) { return cp(10 + i * 162, 92, 158, 24); } // português, inglês
+static RECT botao_versao(void) { return cp(172, 130, 158, 24); } // procurar ou instalar atualização
+static RECT botao_pasta(void) { return cp(10, atualizacao ? 204 : 156, 320, 24); } // abrir a pasta de dados
+static RECT botao_restaurar(void) { return cp(LARG_CONF - 188, altura() - 32, 180, 24); } // Runas
+static RECT botao_ajuste(int i, int mais) { // tamanho e transparência do painel
+    if (aba != ABA_PROGRAMA) return (RECT){0};
+    return cp(mais ? 306 : 202, (atualizacao ? 236 : 188) + i * 28, 24, 24);
 }
+static RECT botao_faixa(void) { return cp(largura() - 108, TOPO + 4, 98, 24); } // Atualizar, na faixa do Refúgio
+static RECT botao_preco(void) { return cp(largura() - 108, TOPO + 4 + faixa_versao(), 98, 24); }
+static RECT botao_opcao(int i) { // atualizar preços, medir
+    return aba == ABA_PRECOS && !i ? cp(212, 166, 118, 24) : aba == ABA_ROTA && i ? cp(232, 240, 98, 24) : (RECT){0};
+}
+// Opções com todas as escolhas lado a lado, a de agora acesa.
+enum { E_ETIQUETAS, E_RUNAS, E_RUMORES, E_MOEDA, E_ROTA, N_ESCOLHER };
+static const struct { int aba, y, w, n; const wchar_t *t[2][3]; } escolher[N_ESCOLHER] = {
+    [E_ETIQUETAS] = {ABA_MAPA, 70, 78, 2, {{L"Desligado", L"Ligado"}, {L"Off", L"On"}}},
+    [E_RUNAS] = {ABA_MAPA, 128, 78, 2, {{L"Abreviação", L"Ícone"}, {L"Short name", L"Icon"}}},
+    [E_RUMORES] = {ABA_MAPA, 186, 78, 2, {{L"Desligado", L"Ligado"}, {L"Off", L"On"}}},
+    [E_MOEDA] = {ABA_PRECOS, 70, 60, N_MOEDAS, {{[DIVINE] = L"Divine", [EXALTED] = L"Exalted", [CHAOS] = L"Chaos"}, {[DIVINE] = L"Divine", [EXALTED] = L"Exalted", [CHAOS] = L"Chaos"}}},
+    [E_ROTA] = {ABA_ROTA, 70, 90, 2, {{L"Optimal", L"Reward rush"}, {L"Optimal", L"Reward rush"}}},
+};
+static RECT botao_escolher(int e, int k) { return escolher[e].aba == aba ? cp(330 - escolher[e].w * (escolher[e].n - k), escolher[e].y, escolher[e].w, 24) : (RECT){0}; }
+static int escolhido(int e) { return e == E_ETIQUETAS ? usar_mapa : e == E_RUNAS ? com_icone : e == E_RUMORES ? usar_rumores : e == E_MOEDA ? (int)moeda : modo_rota - ROTA_OPTIMAL; }
 
 // "Rage + Rebirth": o que a linha passa a propagar. As que já propagam ficam de fora, ou entre parênteses se só houver elas.
 static void douradas(const Linha *l, const uint8_t *ja, wchar_t *s) { // "Rage + Rebirth | Oath já propaga, não acumula"
@@ -1172,6 +1229,7 @@ static void douradas(const Linha *l, const uint8_t *ja, wchar_t *s) { // "Rage +
     if (velhas) wcscat(s, !com_rota ? velhas > 1 ? T(L" repetem outro Vestígio", L" repeat another Remnant") : T(L" repete outro Vestígio", L" repeats another Remnant") : velhas > 1 ? T(L" já propagam, não acumulam", L" already propagate, no stacking") : T(L" já propaga, não acumula", L" already propagates, no stacking"));
     if (!s[0]) wcscpy(s, T(L"não propaga", L"does not propagate"));
 }
+static int remnants_lidos(void);
 static COLORREF texto_conselho(wchar_t *a, wchar_t *b) {
     uint8_t p[N_RUNAS]; int busca = -1, l = conselho.linha;
     propagando(p, -1);
@@ -1179,6 +1237,9 @@ static COLORREF texto_conselho(wchar_t *a, wchar_t *b) {
     if (!aberto || l < 0) {
         int n = 0;
         for (int i = 0; i < n_escolhas; i++) n += !escolha[i].manual;
+        if (!IsWindow(jogo) && !n_escolhas) { wcscpy(a, T(L"Abra o Path of Exile 2", L"Open Path of Exile 2")); wcscpy(b, T(L"O programa acha o jogo sozinho", L"The program finds the game by itself")); return cor[NORMAL]; }
+        if (!na_ilha && tem_log && !n_escolhas) { wcscpy(a, T(L"Entre em uma Expedição", L"Enter an Expedition")); wcscpy(b, T(L"Os conselhos aparecem na ilha", L"Advice shows up on the island")); return BRANCO; }
+        if (!n_escolhas && !remnants_lidos()) { wcscpy(a, T(L"Passe pelos Vestígios", L"Walk past the Remnants")); wcscpy(b, T(L"Com o mapa aberto, para eles serem lidos", L"With the map open, so they can be read")); return cor[NORMAL]; }
         swprintf(a, 96, n == 1 ? T(L"%d Vestígio escolhido", L"%d Remnant chosen") : T(L"%d Vestígios escolhidos", L"%d Remnants chosen"), n);
         if (busca >= 0) swprintf(b, 160, T(L"Procure: %ls", L"Look for: %ls"), nome(busca)); else wcscpy(b, T(L"Você já tem todas as boas", L"You already have every good one"));
         return BRANCO;
@@ -1225,15 +1286,27 @@ static COLORREF texto_conselho(wchar_t *a, wchar_t *b) {
     return VERDE;
 }
 
-// Cor = a da runa no jogo; faixa cinza ou vermelha na lateral = indesejada ou banida.
+static int solta_c = -1, solta_i; static DWORD confirmar_ate; // arrastar e "Restaurar padrão"
+// Em que lista e posição a runa arrastada cairia com o mouse em p. 0 = em nenhuma.
+static int onde_solta(POINT p, int *c, int *i) {
+    int topo = runa_config(0, 0).top;
+    *c = (p.x - pp(8)) / pp(COL_L + 6); *i = p.y < topo ? 0 : (p.y - topo) / pp(RUNA_A + 2);
+    return p.x >= 0 && *c >= 0 && *c < N_CATEGORIAS && p.y > pp(base_config());
+}
+static void chip_na_tela(HDC dc, RECT q, int r) { // no painel: fundo escuro, letra na cor da runa e faixa na cor da sua lista
+    RECT f = q; f.right = q.left += pp(3);
+    bloco(dc, f, L"", cor[regras.categoria[r]], 0, 0);
+    bloco(dc, q, nome(r), APAGADA, mistura(natural(r), RGB(255, 255, 255), 70), DT_CENTER);
+}
+// Nas listas. Cor = a da runa no jogo; faixa cinza ou vermelha na lateral = indesejada ou banida.
 static void runa_na_tela(HDC dc, RECT q, int r, int acesa) {
     bloco(dc, q, nome(r), acesa ? natural(r) : r == pega ? RGB(80, 80, 92) : APAGADA, acesa ? 0 : natural(r), DT_CENTER);
     int c = regras.categoria[r];
-    if (c >= INDESEJADA) { q.right = q.left + px(5); bloco(dc, q, L"", cor[c], 0, 0); }
+    if (c >= INDESEJADA) { q.right = q.left + pp(5); bloco(dc, q, L"", cor[c], 0, 0); }
 }
 
 static const int passo_y[4] = {104, 148, 176, 204}; // filtro (aba Preços); explosivos, alcance, raio (aba Rota)
-static RECT botao_passo(int i, int mais) { if (aba != (i ? ABA_ROTA : ABA_PRECOS)) return (RECT){0}; return caixa(mais ? 306 : 202, passo_y[i], 24, 24); }
+static RECT botao_passo(int i, int mais) { if (aba != (i ? ABA_ROTA : ABA_PRECOS)) return (RECT){0}; return cp(mais ? 306 : 202, passo_y[i], 24, 24); }
 static void mudar_passo(int i, int mais) {
     int *v = i == 1 ? &max_exp : i == 2 ? &alc_pct : &area_pct, d = i == 1 ? 1 : 5, a = i == 1 ? 1 : 50, b = i == 1 ? MAX_EXP : 250;
     *v += mais ? d : -d; *v = *v < a ? a : *v > b ? b : *v;
@@ -1321,12 +1394,12 @@ static void pedir_rota(const Imagem *im) { // só depois do botão; espera até 
     HANDLE t = CreateThread(NULL, 0, tarefa_rota, q, 0, NULL);
     if (t) CloseHandle(t); else { calculando = 0; free(q); }
 }
-// Valor curto para o mapa: "1,2div", "37ch". "?" = recompensa aleatória ou sem preço.
+// Valor curto para o mapa: "1,2 div", "37 ch"; dourado a partir do filtro, apagado abaixo de um décimo dele. "?" = recompensa aleatória ou sem preço.
 static float valor_remnant(const Barra *b, int *est) { return valor_receita(achar_receita(b->runa, b->n), est); }
 static void valor_curto(Pedaco *p, const Barra *b) {
-    static const wchar_t *un[N_MOEDAS] = {[DIVINE] = L"div", [EXALTED] = L"ex", [CHAOS] = L"ch"};
+    static const wchar_t *un[N_MOEDAS] = {[DIVINE] = L" div", [EXALTED] = L" ex", [CHAOS] = L" ch"};
     int est; float v = valor_remnant(b, &est), u = v * taxa(DIVINE) / taxa(moeda);
-    p->c = v > 0 && regras.div_min > 0 && v >= regras.div_min ? cor[SEMPRE] : v > 0 ? BRANCO : FRACO;
+    p->c = v > 0 && regras.div_min > 0 && v >= regras.div_min ? cor[SEMPRE] : v > 0 ? v < regras.div_min * .1f ? RGB(185, 185, 192) : BRANCO : FRACO;
     if (v <= 0) { wcscpy(p->t, b->liq ? L"? reroll" : L"?"); if (b->liq) p->c = LARANJA; return; }
     if (u < .01f) swprintf(p->t, 12, L"<0.01%ls", un[moeda]);
     else swprintf(p->t, 12, u >= 9.95f ? L"%ls%.0f%ls" : u >= .995f ? L"%ls%.1f%ls" : L"%ls%.2f%ls", est ? L"~" : L"", u, un[moeda]); // sempre a moeda escolhida, com as mesmas casas do painel
@@ -1401,12 +1474,12 @@ static void repintar_rota(void) { // o desenho é uma foto: refaz quando mudam a
     memset(rot, 0, sizeof rot); memset(pintada, 0, sizeof pintada); memset(pedida, 0, sizeof pedida); memset(pedindo, 0, sizeof pedindo);
     for (int j = 0; j < n_mapa; j++) {
         const Barra *b = &mapa[j].info; ic[j][0] = mapa[j].x / q->s; ic[j][1] = mapa[j].y / q->s;
-        if (b->n) { valor_curto(&rot[j].valor, b); pintada[j] = *b; rot[j].aro = aro_pintado[j] = aro_reroll(b); }
+        if (b->n) { valor_curto(&rot[j].valor, b); rot[j].valor.cheio = rot[j].valor.c == cor[SEMPRE]; pintada[j] = *b; rot[j].aro = aro_pintado[j] = aro_reroll(b); }
         for (int i = 0; i < q->p.nr; i++) if (q->idx[i] == j && falta_trocar(i) && linha_pedida(i)) {
-            swprintf(rot[j].valor.t, 24, b->n ? T(L"troque: linha %d", L"swap: line %d") : T(L"escolha: linha %d", L"pick: line %d"), linha_pedida(i)); rot[j].valor.c = VERDE; pedida[j] = !b->n; pedindo[j] = linha_pedida(i);
+            swprintf(rot[j].valor.t, 24, b->n ? T(L"troque: linha %d", L"swap: line %d") : T(L"escolha: linha %d", L"pick: line %d"), linha_pedida(i)); rot[j].valor.c = VERDE; rot[j].valor.cheio = 0; pedida[j] = !b->n; pedindo[j] = linha_pedida(i);
         }
         if (usar_mapa && b->n) { // as abreviações saem de graça aqui, mas só se você quer vê-las
-            swprintf(rot[j].r[0].t, 12, L"%d", b->n); rot[j].r[0].c = b->n >= regras.grande_de ? VERDE : BRANCO; rot[j].nr = 1;
+            swprintf(rot[j].r[0].t, 12, L"%d", b->n); rot[j].r[0].cheio = b->n >= regras.grande_de; rot[j].r[0].c = rot[j].r[0].cheio ? VERDE_FUNDO : BRANCO; rot[j].nr = 1;
             for (int k = 0; k < b->n; k++) if (b->ouro[k]) { Pedaco *p = &rot[j].r[rot[j].nr++]; swprintf(p->t, 12, L"%.3ls", nome(b->runa[k])); p->c = natural(b->runa[k]); }
         }
     }
@@ -1448,7 +1521,7 @@ static void texto_rota(wchar_t *q) { // a linha embaixo do botão
     else if (!rota_ligada && (corda_lida || area_lida || alc_pct != 100 || area_pct != 100)) swprintf(q, 96, T(L"%d lidos, alcance %d%%, raio %d%%", L"%d read, range %d%%, radius %d%%"), lidos, alc_pct, area_pct);
     else if (!rota_ligada && lidos && faltam) swprintf(q, 96, T(L"%ls: %d de %d Vestígios lidos no mapa", L"%ls: %d of %d Remnants read on the map"), modo_rota == ROTA_RUSH ? L"Reward rush" : L"Optimal", lidos, n_mapa);
     else if (!rota_ligada) swprintf(q, 96, lidos == 1 ? T(L"%ls: %d Vestígio lido no mapa", L"%ls: %d Remnant read on the map") : T(L"%ls: %d Vestígios lidos no mapa", L"%ls: %d Remnants read on the map"), modo_rota == ROTA_RUSH ? L"Reward rush" : L"Optimal", lidos);
-    else if (rota_velha) wcscpy(q, T(L"Você mudou algo: gere de novo", L"Something changed: generate again"));
+    else if (rota_velha) wcscpy(q, T(L"Rota antiga: gere de novo", L"Old route: generate again"));
     else {
         int n = 0, tr = 0, es = 0; wchar_t t[48] = L""; for (int i = 0; i < rota_feita.p.nr; i++) { n += r->ordem[i] > 0; if (falta_trocar(i)) { if (mapa[rota_feita.idx[i]].info.n) tr++; else es++; } }
         if (es) swprintf(t, 24, es > 1 ? T(L", %d escolhas", L", %d picks") : T(L", %d escolha", L", %d pick"), es);
@@ -1475,7 +1548,7 @@ static void texto_valor(wchar_t *q) {
     int c = swprintf(q, 96, rota_ligada ? T(L"Valor da rota: %ls", L"Route value: %ls") : T(L"Valor dos lidos: %ls", L"Value read: %ls"), v);
     if (sem && c > 0) swprintf(q + c, 96 - c, T(L"  + %d sem preço (?)", L"  + %d with no price (?)"), sem);
 }
-static void texto_resumo(wchar_t *q) { // tamanho Essencial: "8/8 · valor"
+static void texto_resumo(wchar_t *q) { // tamanhos Essencial e Mínimo: "8/8 · valor"
     int lidos = remnants_lidos(), n = lidos, de = n_mapa > lidos ? n_mapa : lidos, sem = 0; wchar_t v[32] = L"";
     q[0] = 0;
     if (rota_ligada) { n = 0; for (int i = 0; i < rota_feita.p.nr; i++) n += rota_feita.r.ordem[i] > 0; de = lidos; }
@@ -1610,9 +1683,9 @@ static void instalar_versao(HWND h, int baixou) {
 static void texto_preco(wchar_t *q) {
     long long min = (time(NULL) - precos.quando) / 60;
     if (baixando) wcscpy(q, T(L"Buscando...", L"Fetching..."));
-    else if (!precos.quando) swprintf(q, 96, falhou ? T(L"Sem resposta (%ld). Usando referência (~)", L"No answer (%ld). Using reference (~)") : T(L"Usando valores de referência (~)", L"Using reference values (~)"), erro_rede);
+    else if (!precos.quando) wcscpy(q, falhou ? T(L"Não deu para buscar. Usando referência (~)", L"Could not fetch. Using reference (~)") : T(L"Usando valores de referência (~)", L"Using reference values (~)"));
     else if (min < 1 && !falhou) swprintf(q, 96, T(L"Agora mesmo. 1 div = %.0f ex", L"Just now. 1 div = %.0f ex"), precos.divine);
-    else if (falhou) swprintf(q, 96, T(L"Sem resposta (%ld). Preços de %lld h atrás", L"No answer (%ld). Prices from %lld h ago"), erro_rede, min / 60);
+    else if (falhou) swprintf(q, 96, min < 120 ? T(L"Não deu para buscar. Preços de %lld min atrás", L"Could not fetch. Prices from %lld min ago") : T(L"Não deu para buscar. Preços de %lld h atrás", L"Could not fetch. Prices from %lld h ago"), min < 120 ? min : min / 60);
     else swprintf(q, 96, min < 120 ? T(L"%lsHá %lld min. 1 div = %.0f ex", L"%ls%lld min ago. 1 div = %.0f ex") : T(L"%lsHá %lld h. 1 div = %.0f ex", L"%ls%lld h ago. 1 div = %.0f ex"), L"", min < 120 ? min : min / 60, precos.divine);
 }
 static int atlas_vale(void) { return atlas_quando && GetTickCount() - atlas_quando < 15 * 60000; }
@@ -1620,63 +1693,91 @@ static void desenhar_refugio(HDC dc) {
     wchar_t q[96]; int L = largura(), f = faixa_versao(), pode = pode_atualizar(), falta = (int)((ESPERA - (time(NULL) - precos.quando) + 59) / 60);
     if (f) {
         swprintf(q, 96, T(L"Versão %ls disponível", L"Version %ls available"), versao_nova);
-        bloco(dc, caixa(10, TOPO + 4, L - 124, 24), atu_falhou ? T(L"Não atualizou. Tente de novo", L"Update failed. Try again") : q, FUNDO, LARANJA, DT_LEFT);
+        bloco(dc, cp(10, TOPO + 4, L - 124, 24), atu_falhou ? T(L"Não atualizou. Tente de novo", L"Update failed. Try again") : q, FUNDO, LARANJA, DT_LEFT);
         bloco(dc, botao_faixa(), atu_ocupado == 2 ? L"..." : T(L"Atualizar", L"Update"), atu_ocupado ? APAGADA : VERDE, atu_ocupado ? FRACO : 0, DT_CENTER);
     }
-    bloco(dc, caixa(10, TOPO + 4 + f, L - 124, 24), T(L"Preços das recompensas", L"Reward prices"), FUNDO, BRANCO, DT_LEFT);
+    bloco(dc, cp(10, TOPO + 4 + f, L - 124, 24), T(L"Preços das recompensas", L"Reward prices"), FUNDO, BRANCO, DT_LEFT);
     if (pode) wcscpy(q, T(L"Atualizar", L"Refresh")); else if (baixando || falta <= 0) wcscpy(q, L"..."); else swprintf(q, 96, falta < 60 ? T(L"Em %d min", L"In %d min") : T(L"Em %d h %02d", L"In %d h %02d"), falta < 60 ? falta : falta / 60, falta % 60);
     bloco(dc, botao_preco(), q, pode ? cor[NORMAL] : APAGADA, pode ? 0 : FRACO, DT_CENTER);
-    texto_preco(q); bloco(dc, caixa(10, TOPO + 29 + f, L - 20, 18), q, FUNDO, falhou || time(NULL) - precos.quando > VALIDADE ? LARANJA : FRACO, DT_LEFT); // laranja: já vale atualizar
+    texto_preco(q); bloco(dc, cp(10, TOPO + 29 + f, L - 20, 18), q, FUNDO, falhou || time(NULL) - precos.quando > VALIDADE ? LARANJA : FRACO, DT_LEFT); // laranja: já vale atualizar
     int tem = atlas_vale();
     if (!tem) wcscpy(q, T(L"Próximo mapa: abra a janela dele no Atlas", L"Next map: open its window on the Atlas"));
     else if (!atlas_corda && !atlas_area) wcscpy(q, T(L"Próximo mapa: lido, sem alcance nem raio extra", L"Next map: read, no extra range or radius"));
     else swprintf(q, 96, T(L"Próximo mapa: alcance %d%%, raio %d%%", L"Next map: range %d%%, radius %d%%"), 100 + atlas_corda, 100 + atlas_area);
-    bloco(dc, caixa(10, TOPO + 53 + f, L - 20, 20), q, FUNDO, !tem ? FRACO : atlas_corda || atlas_area ? VERDE : BRANCO, DT_LEFT);
+    bloco(dc, cp(10, TOPO + 53 + f, L - 20, 20), q, FUNDO, !tem ? FRACO : atlas_corda || atlas_area ? VERDE : BRANCO, DT_LEFT);
+}
+static void desenhar_escolher(HDC dc, int e, int vale_) { // vale_ = 0: a opção não faz efeito agora
+    HBRUSH b = CreateSolidBrush(RGB(70, 70, 82));
+    for (int k = 0; k < escolher[e].n; k++) {
+        int sim = k == escolhido(e);
+        RECT m = botao_escolher(e, k);
+        bloco(dc, m, escolher[e].t[!!ingles][k], sim ? vale_ ? cor[NORMAL] : RGB(80, 80, 92) : APAGADA, sim && vale_ ? 0 : vale_ ? BRANCO : FRACO, DT_CENTER);
+        if (!sim) FrameRect(dc, &m, b);
+    }
+    DeleteObject(b);
+}
+static void desenhar_guia(HDC dc) {
+    static const wchar_t *ajuste[5][2][2] = { // o que ajustar no jogo, e o valor
+        {{L"Map Zoom", L"0%"}, {L"Map Zoom", L"0%"}}, {{L"Map Transparency", L"100%"}, {L"Map Transparency", L"100%"}},
+        {{L"Landscape Transparency", L"0%"}, {L"Landscape Transparency", L"0%"}},
+        {{L"Idioma do jogo", L"English"}, {L"Game language", L"English"}}, {{L"Modo de tela", L"Windowed Fullscreen"}, {L"Display mode", L"Windowed Fullscreen"}}};
+    SelectObject(dc, fonte_grande_p);
+    bloco(dc, cp(10, TOPO + 4, LARG - 20, 26), T(L"Antes de começar", L"Before you start"), FUNDO, BRANCO, DT_LEFT);
+    SelectObject(dc, fonte_p);
+    bloco(dc, cp(10, TOPO + 34, LARG - 20, 18), T(L"Ajuste uma vez no Path of Exile 2:", L"Set this once in Path of Exile 2:"), FUNDO, FRACO, DT_LEFT);
+    for (int i = 0; i < 5; i++) {
+        RECT l = cp(10, TOPO + 56 + i * 24, LARG - 20, 22);
+        bloco(dc, l, L"", APAGADA, BRANCO, 0);
+        bloco(dc, cp(18, TOPO + 56 + i * 24, 164, 22), ajuste[i][!!ingles][0], APAGADA, BRANCO, DT_LEFT);
+        bloco(dc, cp(184, TOPO + 56 + i * 24, LARG - 202, 22), ajuste[i][!!ingles][1], APAGADA, cor[SEMPRE], DT_RIGHT);
+    }
+    bloco(dc, cp(10, TOPO + 176, LARG - 20, 16), T(L"Sem isso a leitura da tela falha.", L"Without this, screen reading fails."), FUNDO, FRACO, DT_LEFT);
+    bloco(dc, botao_guia(), T(L"Entendi", L"Got it"), VERDE, 0, DT_CENTER);
 }
 static void desenhar_opcoes(HDC dc) {
     static const wchar_t *nomes[2][4] = {{L"Mapa", L"Preços", L"Rota", L"Programa"}, {L"Map", L"Prices", L"Route", L"Program"}};
     int L = largura(); wchar_t q[96];
-#define ROTULO(y, w, t, c) bloco(dc, caixa(10, y, w, 24), t, FUNDO, c, DT_LEFT)
-#define DICA(y, t, c) bloco(dc, caixa(10, y, L - 20, 18), t, FUNDO, c, DT_LEFT)
+#define ROTULO(y, w, t, c) bloco(dc, cp(10, y, w, 24), t, FUNDO, c, DT_LEFT)
+#define DICA(y, t, c) bloco(dc, cp(10, y, L - 20, 18), t, FUNDO, c, DT_LEFT)
     for (int i = 0; i < 4; i++) bloco(dc, botao_aba(i), nomes[!!ingles][i], i == aba ? cor[NORMAL] : APAGADA, i == aba ? 0 : BRANCO, DT_CENTER);
-    if (atualizacao == HA_VERSAO_NOVA) bloco(dc, caixa(8 + ABA_PROGRAMA * 82 + 70, TOPO + 4, 6, 6), L"", LARANJA, 0, 0);
+    if (atualizacao == HA_VERSAO_NOVA) bloco(dc, cp(8 + ABA_PROGRAMA * 82 + 70, TOPO + 4, 6, 6), L"", LARANJA, 0, 0);
     for (int i = 0; i < 4; i++) for (int k = 0; k < 2; k++) if (aba == (i ? ABA_ROTA : ABA_PRECOS)) bloco(dc, botao_passo(i, k), k ? L"+" : L"\x2212", APAGADA, BRANCO, DT_CENTER);
     if (aba == ABA_MAPA) {
-        ROTULO(70, 216, T(L"Etiquetas no mapa", L"Map labels"), BRANCO);
-        bloco(dc, opcao(0), usar_mapa ? T(L"Ligado", L"On") : T(L"Desligado", L"Off"), usar_mapa ? VERDE : APAGADA, usar_mapa ? 0 : BRANCO, DT_CENTER);
+        ROTULO(70, 160, T(L"Etiquetas no mapa", L"Map labels"), BRANCO);
+        desenhar_escolher(dc, E_ETIQUETAS, 1);
         DICA(96, T(L"Atenção: consome muita CPU e pode baixar o FPS", L"Warning: heavy on CPU, may lower your FPS"), LARANJA);
-        ROTULO(128, 216, T(L"Runas na etiqueta", L"Runes on the label"), usar_mapa ? BRANCO : FRACO);
-        bloco(dc, opcao(1), com_icone ? T(L"Ícone", L"Icon") : T(L"Abreviação", L"Short name"), usar_mapa ? cor[NORMAL] : APAGADA, usar_mapa ? 0 : FRACO, DT_CENTER);
+        ROTULO(128, 160, T(L"Runas na etiqueta", L"Runes on the label"), usar_mapa ? BRANCO : FRACO);
+        desenhar_escolher(dc, E_RUNAS, usar_mapa);
         DICA(156, com_icone ? T(L"Mostra o desenho da runa", L"Shows the rune icon") : T(L"Mostra três letras: Rag, Reb, Opu", L"Shows three letters: Rag, Reb, Opu"), FRACO);
-        ROTULO(186, 216, T(L"Rumores no Atlas", L"Atlas rumours"), BRANCO);
-        bloco(dc, opcao(6), usar_rumores ? T(L"Ligado", L"On") : T(L"Desligado", L"Off"), usar_rumores ? VERDE : APAGADA, usar_rumores ? 0 : BRANCO, DT_CENTER);
+        ROTULO(186, 160, T(L"Rumores no Atlas", L"Atlas rumours"), BRANCO);
+        desenhar_escolher(dc, E_RUMORES, 1);
         DICA(214, T(L"Nota de cada frase. Notas: exphelper.net", L"Grades each line. Grades: exphelper.net"), FRACO);
         DICA(232, T(L"Lista: rumores.txt, na pasta de dados", L"List: rumores.txt, in the data folder"), FRACO);
     } else if (aba == ABA_PRECOS) {
         int pode = pode_atualizar();
-        ROTULO(70, 216, T(L"Mostrar valores em", L"Show values in"), BRANCO);
-        bloco(dc, opcao(3), moeda == DIVINE ? L"Divine" : moeda == CHAOS ? L"Chaos" : L"Exalted", cor[NORMAL], 0, DT_CENTER);
+        ROTULO(70, 138, T(L"Mostrar valores em", L"Show values in"), BRANCO);
+        desenhar_escolher(dc, E_MOEDA, 1);
         ROTULO(passo_y[0], 188, T(L"Filtro: a partir de", L"Filter: from"), BRANCO);
         escrever_valor(q, 96, regras.div_min, 0);
-        bloco(dc, caixa(228, passo_y[0], 76, 24), q, FUNDO, cor[SEMPRE], DT_CENTER);
+        bloco(dc, cp(228, passo_y[0], 76, 24), q, FUNDO, cor[SEMPRE], DT_CENTER);
         DICA(130, T(L"Recompensa desse valor ou mais passa na frente", L"Rewards worth this or more come first"), FRACO);
         ROTULO(166, 198, T(L"Preços das recompensas", L"Reward prices"), BRANCO);
-        bloco(dc, opcao(2), T(L"Atualizar preços", L"Refresh prices"), pode ? cor[NORMAL] : APAGADA, pode ? 0 : FRACO, DT_CENTER);
+        bloco(dc, botao_opcao(0), T(L"Atualizar preços", L"Refresh prices"), pode ? cor[NORMAL] : APAGADA, pode ? 0 : FRACO, DT_CENTER);
         texto_preco(q); DICA(194, q, falhou ? LARANJA : FRACO);
         DICA(214, T(L"Só atualiza no Refúgio ou com o jogo fechado", L"Updates only in Hideout or with game closed"), FRACO);
     } else if (aba == ABA_ROTA) {
         const wchar_t *np[4] = {0, T(L"Explosivos", L"Explosives"), T(L"Alcance de posicionamento", L"Explosive Placement Range"), T(L"Raio do explosivo", L"Explosive Radius")};
         const int vp[4] = {0, max_exp, alc_pct, area_pct};
-        ROTULO(70, 216, T(L"Tipo de rota", L"Route type"), BRANCO);
-        bloco(dc, opcao(4), modo_rota == ROTA_OPTIMAL ? L"Optimal" : L"Reward rush", cor[NORMAL], 0, DT_CENTER);
+        ROTULO(70, 138, T(L"Tipo de rota", L"Route type"), BRANCO);
+        desenhar_escolher(dc, E_ROTA, 1);
         DICA(96, modo_rota == ROTA_OPTIMAL ? T(L"Melhor total, com os grandes no final", L"Best total, big ones last") : T(L"As recompensas mais caras primeiro", L"Most valuable rewards first"), FRACO);
         DICA(126, T(L"Lido do jogo. Mude só se estiver errado:", L"Read from the game. Change only if wrong:"), cor[NORMAL]);
         for (int i = 1; i < 4; i++) {
             ROTULO(passo_y[i], 188, np[i], BRANCO);
-            swprintf(q, 96, i == 1 ? L"%d" : L"%d%%", vp[i]); bloco(dc, caixa(228, passo_y[i], 76, 24), q, FUNDO, BRANCO, DT_CENTER);
+            swprintf(q, 96, i == 1 ? L"%d" : L"%d%%", vp[i]); bloco(dc, cp(228, passo_y[i], 76, 24), q, FUNDO, BRANCO, DT_CENTER);
         }
         ROTULO(240, 216, T(L"Medir alcance e raio pelo jogo", L"Measure range and radius"), BRANCO);
-        bloco(dc, opcao(5), medir_ate ? T(L"Medindo...", L"Measuring...") : T(L"Medir", L"Measure"), medir_ate ? VERDE : na_ilha ? cor[NORMAL] : APAGADA, medir_ate || na_ilha ? 0 : FRACO, DT_CENTER);
+        bloco(dc, botao_opcao(1), medir_ate ? T(L"Medindo...", L"Measuring...") : T(L"Medir", L"Measure"), medir_ate ? VERDE : na_ilha ? cor[NORMAL] : APAGADA, medir_ate || na_ilha ? 0 : FRACO, DT_CENTER);
         DICA(266, *med_texto ? med_texto : T(L"Antes do 1º explosivo, com o mapa aberto", L"Before the 1st explosive, with the map open"), medir_ate ? LARANJA : FRACO);
     } else {
         DICA(70, T(L"Idioma", L"Language"), BRANCO);
@@ -1695,6 +1796,12 @@ static void desenhar_opcoes(HDC dc) {
             DICA(180, T(L"Também procura sozinho toda vez que abre", L"Also checks by itself every time it opens"), FRACO);
         }
         bloco(dc, botao_pasta(), T(L"Abrir pasta de dados", L"Open data folder"), APAGADA, BRANCO, DT_CENTER);
+        for (int i = 0; i < 2; i++) {
+            int y = (atualizacao ? 236 : 188) + i * 28;
+            ROTULO(y, 188, i ? T(L"Transparência do painel", L"Panel transparency") : T(L"Tamanho do painel", L"Panel size"), BRANCO);
+            swprintf(q, 96, !i && esc_p < esc * painel_pct / 100 - .001f ? T(L"%d%% (máx.)", L"%d%% (max)") : L"%d%%", i ? transp : painel_pct); bloco(dc, cp(228, y, 76, 24), q, FUNDO, BRANCO, DT_CENTER);
+            for (int k = 0; k < 2; k++) bloco(dc, botao_ajuste(i, k), k ? L"+" : L"\x2212", APAGADA, BRANCO, DT_CENTER);
+        }
     }
 #undef ROTULO
 #undef DICA
@@ -1705,10 +1812,24 @@ static void desenhar_barra(HDC dc) {
     COLORREF estado = !IsWindow(jogo) ? FRACO : aviso ? LARANJA : VERDE; // cinza = esperando o jogo
     HGDIOBJ p = SelectObject(dc, GetStockObject(NULL_PEN)), f = SelectObject(dc, GetStockObject(DC_BRUSH));
     SetDCBrushColor(dc, estado);
-    Ellipse(dc, px(10), px(12), px(10) + px(8) + 1, px(12) + px(8) + 1);
+    Ellipse(dc, pp(10), pp(12), pp(10) + pp(8) + 1, pp(12) + pp(8) + 1);
     SelectObject(dc, p); SelectObject(dc, f);
-    RECT nome_ = caixa(23, 5, 0, 22); nome_.right = botao(2).left - px(1); // com menos, o nome é cortado na barra mínima em 720
-    if (tamanho == MINIMO) bloco(dc, nome_, L"ExpeditionOverlay", FUNDO, BRANCO, DT_LEFT);
+    RECT nome_ = cp(23, 5, 0, 22); nome_.right = botao(2).left - pp(1); // com menos, o nome é cortado na barra mínima em 720
+    if (tamanho == MINIMO) {
+        wchar_t q[96] = L""; COLORREF c = BRANCO;
+        if (na_ilha && (*recado || falta_det)) { c = LARANJA; wcscpy(q, T(L"Veja a rota", L"Check the route")); }
+        else if (na_ilha && rota_ligada && rota_velha) { c = LARANJA; wcscpy(q, T(L"Rota antiga", L"Old route")); }
+        else if (na_ilha || !tem_log) texto_resumo(q);
+        if (!*q && aviso) { // nada lido: o motivo da bolinha laranja
+            c = LARANJA;
+            if (atu_falhou) wcscpy(q, T(L"Não atualizou", L"Update failed"));
+            else if (atualizacao == HA_VERSAO_NOVA) swprintf(q, 96, T(L"Atualize: %ls", L"Update: %ls"), versao_nova);
+            else if (falhou) wcscpy(q, T(L"Sem preços novos", L"No new prices"));
+            else if (IsWindow(jogo) && !tem_log) wcscpy(q, T(L"Sem Client.txt", L"No Client.txt"));
+        }
+        if (!*q) { c = BRANCO; wcscpy(q, L"ExpeditionOverlay"); }
+        bloco(dc, nome_, q, FUNDO, c, DT_LEFT);
+    }
     else bloco(dc, nome_, !IsWindow(jogo) ? T(L"Esperando o jogo", L"Waiting for game") : na_ilha ? T(L"Expedição", L"Expedition") : refugio() ? T(L"Refúgio", L"Hideout") : tem_log ? T(L"Fora da Expedição", L"No Expedition") : T(L"Sem Client.txt", L"No Client.txt"), FUNDO, na_ilha ? VERDE : FRACO, DT_LEFT);
     bloco(dc, botao(2), T(L"Runas", L"Runes"), config == RUNAS ? cor[NORMAL] : APAGADA, config == RUNAS ? 0 : BRANCO, DT_CENTER);
     bloco(dc, botao(1), T(L"Opções", L"Options"), config == OPCOES ? cor[NORMAL] : APAGADA, config == OPCOES ? 0 : BRANCO, DT_CENTER);
@@ -1716,8 +1837,8 @@ static void desenhar_barra(HDC dc) {
         RECT b = botao_tamanho(i); int riscos = 3 - i;
         bloco(dc, b, L"", i == tamanho ? cor[NORMAL] : APAGADA, 0, 0);
         for (int k = 0; k < riscos; k++) {
-            int y = (b.top + b.bottom) / 2 - px(1) + (2 * k - riscos + 1) * px(2);
-            bloco(dc, (RECT){b.left + px(4), y, b.right - px(4), y + px(2)}, L"", i == tamanho ? FUNDO : BRANCO, 0, 0);
+            int y = (b.top + b.bottom) / 2 - pp(1) + (2 * k - riscos + 1) * pp(2);
+            bloco(dc, (RECT){b.left + pp(4), y, b.right - pp(4), y + pp(2)}, L"", i == tamanho ? FUNDO : BRANCO, 0, 0);
         }
     }
     bloco(dc, botao(0), L"X", APAGADA, BRANCO, DT_CENTER);
@@ -1727,47 +1848,64 @@ static void desenhar(HWND h) {
     HDC d = BeginPaint(h, &ps), dc = CreateCompatibleDC(d);
     HBITMAP b = CreateCompatibleBitmap(d, t.right, t.bottom), velho = SelectObject(dc, b);
     bloco(dc, t, L"", FUNDO, BRANCO, 0);
-    SelectObject(dc, fonte);
+    SelectObject(dc, fonte_p);
     int L = largura();
     desenhar_barra(dc);
     wchar_t a[180], s[180];
     if (config == OPCOES) desenhar_opcoes(dc);
+    else if (config == GUIA) desenhar_guia(dc);
     else if (tamanho != INTEIRO) {} // tamanhos reduzidos: só as barras (e as listas, se abertas)
     else if (refugio()) desenhar_refugio(dc);
     else {
-    COLORREF c = texto_conselho(a, s);
-    SelectObject(dc, fonte_grande);
-    bloco(dc, caixa(10, TOPO, L - 20, 30), a, FUNDO, c, DT_LEFT);
-    SelectObject(dc, fonte);
-    bloco(dc, caixa(10, TOPO + 30, L - 20, 20), s, FUNDO, FRACO, DT_LEFT);
-    int r[N_RUNAS], n = n_chips(r);
-    bloco(dc, caixa(10, TOPO + AVISO, L - 114, 18), n ? T(L"Já propagam (clique para tirar):", L"Propagating (click to remove):") : T(L"Nada propagando ainda", L"Nothing propagating yet"), FUNDO, FRACO, DT_LEFT);
-    bloco(dc, botao_zerar(), T(L"Zerar ilha", L"Reset island"), APAGADA, BRANCO, DT_CENTER);
-    for (int i = 0; i < n; i++) runa_na_tela(dc, chip(i), r[i], 1);
+    COLORREF c = texto_conselho(a, s), fundo = c == BRANCO ? RGB(34, 34, 40) : mistura(c, FUNDO, 20); // o conselho é um cartão na cor dele
+    bloco(dc, cp(8, TOPO + 1, L - 16, 51), L"", fundo, 0, 0);
+    bloco(dc, cp(8, TOPO + 1, 4, 51), L"", c == BRANCO ? FRACO : c, 0, 0);
+    SelectObject(dc, fonte_grande_p);
+    bloco(dc, cp(20, TOPO + 3, L - 32, 27), a, fundo, c, DT_LEFT);
+    SelectObject(dc, fonte_p);
+    bloco(dc, cp(20, TOPO + 29, L - 32, 19), s, fundo, RGB(205, 205, 212), DT_LEFT);
+    if (!parado()) {
+        int r[N_RUNAS], n = n_chips(r);
+        arrumar_chips(r, n);
+        bloco(dc, cp(10, TOPO + AVISO, L - 114, 18), n ? T(L"Já propagam (clique para tirar):", L"Propagating (click to remove):") : T(L"Nada propagando ainda", L"Nothing propagating yet"), FUNDO, FRACO, DT_LEFT);
+        bloco(dc, botao_zerar(), T(L"Zerar ilha", L"Reset island"), APAGADA, BRANCO, DT_CENTER);
+        for (int i = 0; i < n; i++) chip_na_tela(dc, chip[i], r[i]);
+    }
     }
     if (tem_rota()) {
         wchar_t q[96]; int curto = tamanho == ESSENCIAL;
-        bloco(dc, botao_rota(0), quer_rota ? T(L"Gerando...", L"Generating...") : rota_ligada ? T(L"Gerar de novo", L"Generate again") : T(L"Gerar rota", L"Generate route"), quer_rota ? APAGADA : VERDE, quer_rota ? BRANCO : 0, DT_CENTER);
+        int hora = !quer_rota && (rota_ligada ? rota_velha : remnants_lidos() > 0); // verde só quando é hora de clicar
+        bloco(dc, botao_rota(0), quer_rota ? T(L"Gerando...", L"Generating...") : rota_ligada ? T(L"Gerar de novo", L"Generate again") : T(L"Gerar rota", L"Generate route"), hora ? VERDE : APAGADA, hora ? 0 : BRANCO, DT_CENTER);
         bloco(dc, botao_rota(1), curto ? T(L"Apagar", L"Clear") : T(L"Apagar rota", L"Clear route"), APAGADA, rota_ligada || quer_rota ? BRANCO : FRACO, DT_CENTER);
         if (!curto || aviso_rota()) {
             texto_rota(q);
-            bloco(dc, caixa(10, base_rota() + 30, LARG - 20, 18), q, FUNDO, *recado || quer_rota || (rota_ligada && rota_velha) ? LARANJA : FRACO, DT_LEFT);
+            bloco(dc, cp(10, base_rota() + 30, LARG - 20, 18), q, FUNDO, *recado || quer_rota || (rota_ligada && rota_velha) ? LARANJA : FRACO, DT_LEFT);
         }
-        if (curto) { texto_resumo(q); bloco(dc, caixa(202, TOPO, LARG - 210, 26), q, FUNDO, rota_ligada ? cor[SEMPRE] : FRACO, DT_RIGHT); }
-        else { texto_valor(q); bloco(dc, caixa(10, base_rota() + 49, LARG - 20, 20), q, FUNDO, rota_ligada ? cor[SEMPRE] : FRACO, DT_LEFT); }
+        if (curto) { texto_resumo(q); bloco(dc, cp(202, TOPO, LARG - 210, 26), q, FUNDO, rota_ligada ? cor[SEMPRE] : FRACO, DT_RIGHT); }
+        else { texto_valor(q); bloco(dc, cp(10, base_rota() + 49, LARG - 20, 20), q, FUNDO, rota_ligada ? cor[SEMPRE] : FRACO, DT_LEFT); }
         if (falta_det) bloco(dc, botao_det(), T(L"Estou no detonador", L"Standing at the Detonator"), quer_rota ? APAGADA : VERDE, quer_rota ? BRANCO : 0, DT_CENTER);
     }
     if (config == RUNAS) {
         uint8_t p[N_RUNAS]; propagando(p, -1);
         int y = base_config();
-        bloco(dc, caixa(10, y, L - 20, 18), T(L"Arraste para mudar de lista ou de prioridade. Clique para marcar como já propagando.", L"Drag to change list or priority. Click to mark as already propagating."), FUNDO, FRACO, DT_LEFT);
+        bloco(dc, cp(10, y, L - 20, 18), T(L"Arraste para mudar de lista ou de prioridade. Clique para marcar como já propagando.", L"Drag to change list or priority. Click to mark as already propagating."), FUNDO, FRACO, DT_LEFT);
         for (int k = 0; k < N_CATEGORIAS; k++) {
-            bloco(dc, caixa(8 + k * (COL_L + 6), y + 20, COL_L, 22), titulo[ingles][k], FUNDO, cor[k], DT_CENTER);
+            static const wchar_t *o_que[2][N_CATEGORIAS] = {{L"Pega primeiro", L"Vale muito", L"Vale pouco", L"Tanto faz", L"Evita e avisa"},
+                {L"Top priority", L"Worth a lot", L"Small bonus", L"Ignored", L"Avoid, warns"}};
+            bloco(dc, cp(8 + k * (COL_L + 6), y + 20, COL_L, 20), titulo[ingles][k], FUNDO, cor[k], DT_CENTER);
+            bloco(dc, cp(8 + k * (COL_L + 6), y + 39, COL_L, 18), o_que[!!ingles][k], FUNDO, FRACO, DT_CENTER);
             for (int i = 0; i < tam[k]; i++) {
                 int q = lista[k][i];
                 runa_na_tela(dc, runa_config(k, i), q, p[q]);
             }
         }
+        if (pega >= 0 && solta_c >= 0) { // onde a runa vai cair se você soltar agora
+            RECT m = runa_config(solta_c, solta_i); HBRUSH h_ = CreateSolidBrush(BRANCO);
+            for (int k = 0; k < pp(2); k++) { FrameRect(dc, &m, h_); InflateRect(&m, -1, -1); }
+            DeleteObject(h_);
+        }
+        int certo = confirmar_ate && (int)(confirmar_ate - GetTickCount()) > 0;
+        bloco(dc, botao_restaurar(), certo ? T(L"Confirmar? Clique de novo", L"Sure? Click again") : T(L"Restaurar padrão", L"Restore default"), certo ? LARANJA : APAGADA, certo ? 0 : BRANCO, DT_CENTER);
     }
     BitBlt(d, 0, 0, t.right, t.bottom, dc, 0, 0, SRCCOPY);
     SelectObject(dc, velho); DeleteObject(b); DeleteDC(dc);
@@ -1800,23 +1938,26 @@ static void desenhar_avisos(HWND h) { // ao lado de cada linha do painel
         wchar_t v[32] = L"";
         if (vale[i] > 0) escrever_valor(v, 32, vale[i], vale_est[i]);
         int cara = conselho.faixa[i] == RECOMPENSA; // cara: o valor vem na frente
-        swprintf(s, 230, L"%ls%ls%ls%ls%ls%ls", minha ? presa ? T(L"TRAVADA: ", L"LOCKED: ") : m ? T(L"ESCOLHIDA, a melhor: ", L"CHOSEN, the best: ") : T(L"ESCOLHIDA: ", L"CHOSEN: ") : m ? presa ? T(L"A melhor era: ", L"The best was: ") : ja_tem ? conselho.v == REROLL || trava ? T(L"MELHOR: ", L"BEST: ") : T(L"TROQUE: ", L"SWAP: ") : conselho.v == PEGAR ? T(L"PEGUE: ", L"TAKE: ") : T(L"MELHOR: ", L"BEST: ") : L"", cara ? v : L"", cara ? L" | " : L"", q, !cara && *v ? L"  \x00B7  " : L"", !cara ? v : L"");
+        if (!m && !minha && !wcscmp(q, T(L"não propaga", L"does not propagate"))) wcscpy(s, *v ? v : L"\x2013"); // basta o valor
+        else swprintf(s, 230, L"%ls%ls%ls%ls%ls%ls", minha ? presa ? T(L"TRAVADA: ", L"LOCKED: ") : m ? T(L"ESCOLHIDA, a melhor: ", L"CHOSEN, the best: ") : T(L"ESCOLHIDA: ", L"CHOSEN: ") : m ? presa ? T(L"A melhor era: ", L"The best was: ") : ja_tem ? conselho.v == REROLL || trava ? T(L"MELHOR: ", L"BEST: ") : T(L"TROQUE: ", L"SWAP: ") : conselho.v == PEGAR ? T(L"PEGUE: ", L"TAKE: ") : T(L"MELHOR: ", L"BEST: ") : L"", cara ? v : L"", cara ? L" | " : L"", q, !cara && *v ? L" \x00B7 " : L"", !cara ? v : L"");
         int f = conselho.faixa[i];
         COLORREF c = f == SO_BANIDA || f == BOA_COM_BANIDA ? cor[BANIDA] : f == RECOMPENSA || f == TEM_SEMPRE || f == SEMPRE_REPETIDA ? cor[SEMPRE] : f == BOA_NOVA ? cor[BOA] : f == NORMAL_NOVA ? cor[NORMAL] : FRACO;
         SIZE z; GetTextExtentPoint32W(dc, s, (int)wcslen(s), &z);
-        int larg = z.cx + px(20), y = (int)(painel.l[i].y + painel.lado * .5f) - px(12), x = desviar(y, y + px(24), larg);
+        int num = px(17), larg = num + z.cx + px(9), y = (int)(painel.l[i].y + painel.lado * .5f) - px(12), x = desviar(y, y + px(24), larg);
         int cheia = m ? minha || !presa : minha && presa, verde = conselho.v != REROLL && (ja_tem || conselho.v == PEGAR || conselho.v == GRANDE);
-        bloco(dc, (RECT){x, y, x + larg, y + px(24)}, s, cheia ? verde ? VERDE : LARANJA : FUNDO, cheia ? 0 : c, DT_CENTER);
+        wchar_t n_[4]; swprintf(n_, 4, L"%d", i + 1); // a lista do jogo não tem números
+        bloco(dc, (RECT){x, y, x + num, y + px(24)}, n_, RGB(58, 58, 68), BRANCO, DT_CENTER);
+        bloco(dc, (RECT){x + num, y, x + larg, y + px(24)}, s, cheia ? verde ? VERDE : LARANJA : FUNDO, cheia ? 0 : c, DT_CENTER);
     }
     EndPaint(h, &ps);
 }
 
 // "6 Rag Reb": quantas runas, e as que ele propaga (três letras na cor da runa, ou o desenho dela).
-// Número verde = grande, deixe para o final.
+// Número em fundo verde = grande, deixe para o final. Valor em fundo dourado = passa do filtro.
 static int alt_linha(void) { return px(com_icone ? 24 : 17); }
-static int alt_etiqueta(void) { return alt_linha() + px(14); } // valor em cima, runas embaixo
+static int alt_etiqueta(void) { return alt_linha() + px(16); } // valor em cima, runas embaixo
 static int texto_etiqueta(HDC dc, const Barra *b, int pinta) { // pinta = largura da janela, ou 0 para só medir; devolve a largura
-    wchar_t s[8]; SIZE z; int x = px(5), topo = px(14), alt = alt_linha(), lado = alt - px(2);
+    wchar_t s[8]; SIZE z; int x = px(5), topo = px(16), alt = alt_linha(), lado = alt - px(2);
     SelectObject(dc, com_icone ? fonte : fonte_mini);
     if (pinta) { RECT t = {0, 0, 4000, 200}; bloco(dc, t, L"", FUNDO, 0, 0); }
     for (int k = -1; k < b->n; k++) {
@@ -1829,13 +1970,14 @@ static int texto_etiqueta(HDC dc, const Barra *b, int pinta) { // pinta = largur
         if (k < 0) swprintf(s, 8, L"%d", b->n); else swprintf(s, 8, L"%.3ls", nome(b->runa[k]));
         int l = (int)wcslen(s);
         GetTextExtentPoint32W(dc, s, l, &z);
-        if (pinta) { SetTextColor(dc, k >= 0 ? natural(b->runa[k]) : b->n >= regras.grande_de ? VERDE : BRANCO); TextOutW(dc, x, topo + (alt - z.cy) / 2, s, l); }
+        if (pinta && k < 0 && b->n >= regras.grande_de) { bloco(dc, (RECT){x - px(3), topo, x + z.cx + px(3), topo + alt - px(1)}, s, VERDE_FUNDO, 0, DT_CENTER); SetBkColor(dc, FUNDO); }
+        else if (pinta) { SetTextColor(dc, k >= 0 ? natural(b->runa[k]) : BRANCO); TextOutW(dc, x, topo + (alt - z.cy) / 2, s, l); }
         x += z.cx + px(5);
     }
-    Pedaco p; valor_curto(&p, b); SelectObject(dc, fonte_mini);
+    Pedaco p; valor_curto(&p, b); SelectObject(dc, fonte_valor);
     int l = (int)wcslen(p.t); GetTextExtentPoint32W(dc, p.t, l, &z);
     if (z.cx + px(10) > x) x = z.cx + px(10);
-    if (pinta) { SetTextColor(dc, p.c); TextOutW(dc, (pinta - z.cx) / 2, (px(16) - z.cy) / 2, p.t, l); }
+    if (pinta) { int cara = p.c == cor[SEMPRE]; bloco(dc, (RECT){0, 0, pinta, px(16)}, p.t, cara ? p.c : FUNDO, cara ? 0 : p.c, DT_CENTER); }
     COLORREF aro = pinta ? aro_reroll(b) : 0;
     if (aro) { HBRUSH h = CreateSolidBrush(aro); RECT r = {0, 0, pinta, alt_etiqueta()}; for (int k = 0; k < px(2); k++) { FrameRect(dc, &r, h); InflateRect(&r, -1, -1); } DeleteObject(h); }
     return x;
@@ -1891,12 +2033,21 @@ static void mostrar_etiquetas(void) {
 }
 
 static void criar_fontes(void) {
-    HFONT *f[] = {&fonte, &fonte_grande, &fonte_mini}; static const int t[] = {12, 18, 11}, p[] = {FW_SEMIBOLD, FW_BOLD, FW_BOLD};
-    for (int i = 0; i < 3; i++) {
+    HFONT *f[] = {&fonte, &fonte_grande, &fonte_mini, &fonte_valor}; static const int t[] = {12, 18, 11, 13}, p[] = {FW_SEMIBOLD, FW_BOLD, FW_BOLD, FW_BOLD};
+    for (int i = 0; i < 4; i++) {
         if (*f[i]) DeleteObject(*f[i]);
         *f[i] = CreateFontW(-px(t[i]), 0, 0, 0, p[i], 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
     }
+    // Aumentar o painel para onde ele ainda cabe na tela do jogo (as vistas têm até uns 700 de altura).
+    float cabe = alt_tela / 720.f;
+    esc_p = esc * painel_pct / 100;
+    if (esc_p > (cabe > esc ? cabe : esc)) esc_p = cabe > esc ? cabe : esc;
+    if (esc_p < .8f) esc_p = .8f;
+    if (fonte_p) { DeleteObject(fonte_p); DeleteObject(fonte_grande_p); }
+    fonte_p = CreateFontW(-pp(12), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    fonte_grande_p = CreateFontW(-pp(18), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
 }
+static void opacidade(void) { SetLayeredWindowAttributes(tela, 0, (BYTE)(240 * (100 - transp) / 100), LWA_ALPHA); }
 // A interface acompanha a resolução do jogo: mesma proporção e mesmo lugar em qualquer tela.
 // Põe a janela no lugar escolhido, com o tamanho de agora, sem sair da tela do jogo (sem o jogo, do monitor).
 static void posicionar(void) {
@@ -1909,7 +2060,7 @@ static void posicionar(void) {
         GetMonitorInfoW(MonitorFromPoint(lugar_janela, MONITOR_DEFAULTTONEAREST), &m);
         a = m.rcMonitor;
     }
-    int w = px(largura()), h = px(altura()), x = lugar_janela.x, y = lugar_janela.y;
+    int w = pp(largura()), h = pp(altura()), x = lugar_janela.x, y = lugar_janela.y;
     if (x + w > a.right) x = a.right - w;
     if (y + h > a.bottom) y = a.bottom - h;
     if (x < a.left) x = a.left;
@@ -1923,7 +2074,7 @@ static void ajustar_tela(void) {
     ClientToScreen(jogo, &o);
     if (EqualRect(&c, &antes) && o.x == o_antes.x && o.y == o_antes.y) return;
     antes = c; o_antes = o;
-    esc = c.bottom / 1080.f;
+    esc = c.bottom / 1080.f; alt_tela = c.bottom;
     if (esc < .8f) esc = .8f; // menor que isso não dá para ler
     criar_fontes();
     if (dir_rel > 0) lugar_janela = (POINT){o.x + c.right - (int)(dir_rel * c.bottom + .5f), o.y + (int)(topo_rel * c.bottom + .5f)};
@@ -1931,15 +2082,17 @@ static void ajustar_tela(void) {
     InvalidateRect(tela, NULL, FALSE); InvalidateRect(avisos, NULL, FALSE);
 }
 
+static int chamado; // 1 = você pediu Mostrar; 2 = o jogo já veio para a frente
 static int abrindo; // a tela de abertura está na frente: o app ainda não aparece
 static void atualizar(void) {
     static uint32_t visto; static int era_visivel = -1;
     if (abrindo) return;
     HWND f = GetForegroundWindow(); int frente = IsWindow(jogo) && (f == jogo || f == tela); // arrastar o painel pode dar o foco a ele
-    int mostrar = !escondido() && (config || !IsWindow(jogo) || (frente && (na_ilha || no_refugio || aberto || !tem_log)));
+    if (chamado && frente) chamado = 2; else if (chamado == 2) chamado = 0;
+    int mostrar = !escondido() && (config || chamado == 1 || !IsWindow(jogo) || (frente && (na_ilha || no_refugio || aberto || !tem_log || chamado)));
     if (mostrar != era_visivel) { ShowWindow(tela, mostrar ? SW_SHOWNOACTIVATE : SW_HIDE); era_visivel = mostrar; }
     RECT r; GetWindowRect(tela, &r);
-    if (!arrastando && (r.right - r.left != px(largura()) || r.bottom - r.top != px(altura()))) posicionar();
+    if (!arrastando && (r.right - r.left != pp(largura()) || r.bottom - r.top != pp(altura()))) posicionar();
     if (mostrar) InvalidateRect(tela, NULL, FALSE);
     int ver = frente && aberto && painel.n;
     if (ver) {
@@ -2009,6 +2162,38 @@ static void depois_de_olhar(HWND h, int era, unsigned tinha) {
 
 #include "abertura.h"
 
+static void viu_guia(void) { if (config == GUIA) WritePrivateProfileStringA("regras", "guia", "1", ini); } // saiu do guia pela bandeja
+enum { MB_MOSTRAR = 1, MB_RUNAS, MB_OPCOES, MB_SAIR };
+static void comando_bandeja(HWND h, int c) {
+    if (c == MB_SAIR) { DestroyWindow(h); return; }
+    if (!c) return;
+    if (escondido()) { detonado = 0; ajustar_ritmo(h); }
+    if (c != MB_MOSTRAR) viu_guia();
+    if (c == MB_RUNAS) config = RUNAS;
+    else if (c == MB_OPCOES) config = OPCOES;
+    else { // Mostrar: fica à vista mesmo fora da ilha e do refúgio, até o jogo sair da frente
+        if (config != GUIA) config = 0;
+        chamado = 1;
+        if (IsWindow(jogo)) SetForegroundWindow(jogo);
+    }
+    atualizar();
+}
+static void menu_bandeja(HWND h) {
+    HMENU m = CreatePopupMenu();
+    if (!m) return;
+    AppendMenuW(m, MF_STRING, MB_MOSTRAR, T(L"Mostrar", L"Show"));
+    AppendMenuW(m, MF_STRING, MB_RUNAS, T(L"Runas", L"Runes"));
+    AppendMenuW(m, MF_STRING, MB_OPCOES, T(L"Opções", L"Options"));
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, MB_SAIR, T(L"Sair", L"Exit"));
+    POINT p; GetCursorPos(&p);
+    SetForegroundWindow(h); // sem isso o menu não fecha ao clicar fora
+    int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, p.x, p.y, 0, h, NULL);
+    PostMessageW(h, WM_NULL, 0, 0);
+    DestroyMenu(m);
+    comando_bandeja(h, c);
+}
+
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     POINT p = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
     for (int j = 0; j < MAX_MAPA && etiqueta[j]; j++) if (h == etiqueta[j]) {
@@ -2025,7 +2210,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (h == avisos || h == janela_rumor) return HTTRANSPARENT;
         RECT z = botao(2);
         ScreenToClient(h, &p);
-        return p.y < px(TOPO - 2) && p.x < z.left ? HTCAPTION : HTCLIENT;
+        return p.y < pp(TOPO - 2) && p.x < z.left ? HTCAPTION : HTCLIENT;
     }
     case WM_ENTERSIZEMOVE: arrastando = 1; GetWindowRect(h, &antes_de_arrastar); return 0;
     case WM_EXITSIZEMOVE: {
@@ -2110,11 +2295,31 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_LBUTTONDOWN: {
-        RECT x = botao(0), o = botao(1), g = botao(2), z = botao_zerar(), o0 = opcao(0), o1 = opcao(1), o2 = opcao(2), o3 = opcao(3), o4 = opcao(4), o5 = opcao(5), o6 = opcao(6), r0 = botao_rota(0), r1 = botao_rota(1), rd = botao_det(), rp = botao_preco(), rf = botao_faixa(), rv = botao_versao(), rd_ = botao_pasta(), i0 = botao_idioma(0), i1 = botao_idioma(1); int passo_i = -1, passo_m = 0;
+        RECT x = botao(0), o = botao(1), g = botao(2), z = botao_zerar(), o2 = botao_opcao(0), o5 = botao_opcao(1), r0 = botao_rota(0), r1 = botao_rota(1), rd = botao_det(), rp = botao_preco(), rf = botao_faixa(), rv = botao_versao(), rd_ = botao_pasta(), i0 = botao_idioma(0), i1 = botao_idioma(1); int passo_i = -1, passo_m = 0, muda = -1, para = 0;
+        for (int e = 0; config == OPCOES && e < N_ESCOLHER; e++) for (int k = 0; k < escolher[e].n; k++) { RECT b = botao_escolher(e, k); if (PtInRect(&b, p) && k != escolhido(e)) { muda = e; para = k; } }
         for (int i = 0; i < 4; i++) for (int k = 0; k < 2; k++) { RECT b = botao_passo(i, k); if (config == OPCOES && PtInRect(&b, p)) { passo_i = i; passo_m = k; } }
         if (PtInRect(&x, p)) { DestroyWindow(h); return 0; }
+        if (config == GUIA) { // qualquer botão que sai do guia conta como visto
+            RECT e = botao_guia(), t0 = botao_tamanho(INTEIRO), t2 = botao_tamanho(MINIMO); RECT tt = {t0.left, t0.top, t2.right, t2.bottom};
+            if (PtInRect(&e, p) || PtInRect(&o, p) || PtInRect(&g, p) || PtInRect(&tt, p)) WritePrivateProfileStringA("regras", "guia", "1", ini);
+            if (PtInRect(&e, p)) { config = 0; atualizar(); return 0; }
+        }
+        RECT rr = botao_restaurar(); int confirmando = confirmar_ate && (int)(confirmar_ate - GetTickCount()) > 0; confirmar_ate = 0;
+        if (config == RUNAS && PtInRect(&rr, p)) {
+            if (!confirmando) confirmar_ate = (GetTickCount() + 4000) | 1;
+            else { carregar_listas(0); aplicar_listas(); salvar(); mudancas++; if (aberto) avaliar(); }
+            atualizar(); return 0;
+        }
+        for (int i = 0; config == OPCOES && i < 2; i++) for (int k = 0; k < 2; k++) {
+            RECT b = botao_ajuste(i, k);
+            if (!PtInRect(&b, p)) continue;
+            int *v = i ? &transp : &painel_pct, a = i ? 0 : 90, z_ = i ? 40 : 150;
+            *v += k ? 10 : -10; *v = *v < a ? a : *v > z_ ? z_ : *v;
+            if (i) opacidade(); else criar_fontes();
+            salvar(); InvalidateRect(tela, NULL, FALSE); atualizar(); return 0;
+        }
         for (int i = INTEIRO; i <= MINIMO; i++) { RECT b = botao_tamanho(i); if (PtInRect(&b, p)) { mudar_tamanho(i); return 0; } }
-        int painel_a_vista = config != OPCOES && tamanho == INTEIRO; // conselho, runas propagando e painel do Refúgio
+        int painel_a_vista = config != OPCOES && config != GUIA && tamanho == INTEIRO; // conselho, runas propagando e painel do Refúgio
         if (tem_rota() && (PtInRect(&r0, p) || (falta_det && PtInRect(&rd, p)))) { if (!quer_rota && !calculando) { apagar_rota(); quer_rota = 1; quer_aqui = !PtInRect(&r0, p); eu_visto[0] = -9999; fotos_pedido = falta_exp = 0; ha_exp = -1; quer_ate = GetTickCount() + 12000; mostrar_etiquetas(); SetTimer(h, T_ROTA, 300, NULL); } }
         else if (tem_rota() && PtInRect(&r1, p)) { apagar_rota(); quer_aqui = 0; if (det_ok == 2) { det_ok = 0; falta_det = 1; } } // marcou no lugar errado: pode marcar de novo
         else if (config == OPCOES && na_ilha && PtInRect(&o5, p)) { med_raio = med_corda = 0; medir_ate = GetTickCount() + 20000; wcscpy(med_texto, T(L"Pegue o explosivo e aponte longe do detonador", L"Hold an explosive and aim far from the Detonator")); SetTimer(h, T_MEDIR, 500, NULL); }
@@ -2125,40 +2330,49 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (painel_a_vista && refugio() && PtInRect(&rp, p)) { if (pode_atualizar()) baixar_precos(tela); }
         else if (PtInRect(&g, p)) config = config == RUNAS ? 0 : RUNAS;
         else if (PtInRect(&o, p)) config = config == OPCOES ? 0 : OPCOES;
-        else if (config == OPCOES && PtInRect(&o0, p)) { usar_mapa = !usar_mapa; repintar_rota(); if (!com_mapa()) mapa_aberto = 0; mostrar_etiquetas(); salvar(); }
+        else if (muda == E_ETIQUETAS) { usar_mapa = para; repintar_rota(); if (!com_mapa()) mapa_aberto = 0; mostrar_etiquetas(); salvar(); }
         else if (config == OPCOES && PtInRect(&o2, p)) { if (pode_atualizar()) baixar_precos(tela); }
-        else if (config == OPCOES && PtInRect(&o3, p)) { filtro *= taxa(moeda); moeda = (moeda + 1) % N_MOEDAS; filtro /= taxa(moeda); filtro_mudou(); } // converte o filtro junto
+        else if (muda == E_MOEDA) { filtro *= taxa(moeda); moeda = para; filtro /= taxa(moeda); filtro_mudou(); } // converte o filtro junto
         else if (!passo_i) { mudar_filtro(passo_m); filtro_mudou(); }
         else if (passo_i > 0) { mudar_passo(passo_i, passo_m); rota_velha = 1; salvar(); }
-        else if (config == OPCOES && PtInRect(&o4, p)) { modo_rota = modo_rota == ROTA_RUSH ? ROTA_OPTIMAL : ROTA_RUSH; rota_velha = 1; salvar(); }
-        else if (config == OPCOES && PtInRect(&o6, p)) { usar_rumores = !usar_rumores; ajustar_rumores(h); salvar(); }
-        else if (config == OPCOES && PtInRect(&o1, p)) { com_icone = !com_icone; mostrar_etiquetas(); salvar(); }
-        else if (painel_a_vista && !refugio() && PtInRect(&z, p)) { zerar(); for (int j = 0; j < n_mapa; j++) mapa[j].info.n = mapa[j].op.n = 0; for (int j = 0; j < n_seguidas; j++) seguida[j].lista.n = 0; }
+        else if (muda == E_ROTA) { modo_rota = ROTA_OPTIMAL + para; rota_velha = 1; salvar(); }
+        else if (muda == E_RUMORES) { usar_rumores = para; ajustar_rumores(h); salvar(); }
+        else if (muda == E_RUNAS) { com_icone = para; mostrar_etiquetas(); salvar(); }
+        else if (painel_a_vista && !refugio() && !parado() && PtInRect(&z, p)) { zerar(); for (int j = 0; j < n_mapa; j++) mapa[j].info.n = mapa[j].op.n = 0; for (int j = 0; j < n_seguidas; j++) seguida[j].lista.n = 0; }
         else {
             int r[N_RUNAS], n = painel_a_vista ? n_chips(r) : 0;
             for (int i = 0; config == OPCOES && i < 4; i++) { RECT q = botao_aba(i); if (PtInRect(&q, p)) aba = i; }
-            for (int i = 0; i < n; i++) { RECT q = chip(i); if (PtInRect(&q, p)) { alternar(r[i]); break; } }
+            for (int i = 0; i < n; i++) { if (PtInRect(&chip[i], p)) { alternar(r[i]); break; } }
             if (config == RUNAS) for (int c = 0; c < N_CATEGORIAS; c++) for (int i = 0; i < tam[c]; i++) {
                 RECT q = runa_config(c, i);
-                if (PtInRect(&q, p)) { pega = lista[c][i]; pega_em = p; SetCapture(h); }
+                if (PtInRect(&q, p)) { pega = lista[c][i]; pega_em = p; solta_c = -1; SetCapture(h); }
             }
         }
         if (aberto) avaliar();
         atualizar();
         return 0;
     }
-    case WM_LBUTTONUP:
+    case WM_MOUSEMOVE: {
+        if (h != tela || pega < 0) return 0;
+        int c = -1, i = 0;
+        if (abs(p.x - pega_em.x) + abs(p.y - pega_em.y) < pp(8) || !onde_solta(p, &c, &i)) c = -1;
+        else { int fim = tam[c] - (regras.categoria[pega] == c); if (i > fim) i = fim; } // como em mover(): ela sai e depois entra
+        if (c != solta_c || (c >= 0 && i != solta_i)) { solta_c = c; solta_i = i; InvalidateRect(h, NULL, FALSE); }
+        return 0;
+    }
+    case WM_CAPTURECHANGED:
+        if (h == tela && pega >= 0 && (HWND)l != h) { pega = solta_c = -1; InvalidateRect(h, NULL, FALSE); } // perdi o mouse no meio do arrasto
+        return 0;
+    case WM_LBUTTONUP: {
         if (pega < 0) return 0;
+        int r = pega, c, i; pega = solta_c = -1; // antes do ReleaseCapture, que avisa na hora
         ReleaseCapture();
-        if (abs(p.x - pega_em.x) + abs(p.y - pega_em.y) < px(8)) alternar(pega);
-        else {
-            int c = (p.x - px(8)) / px(COL_L + 6), topo = runa_config(0, 0).top, i = p.y < topo ? 0 : (p.y - topo) / px(RUNA_A + 2);
-            if (p.x >= 0 && c >= 0 && c < N_CATEGORIAS && p.y > px(base_config())) mover(pega, c, i);
-        }
-        pega = -1;
+        if (abs(p.x - pega_em.x) + abs(p.y - pega_em.y) < pp(8)) alternar(r);
+        else if (onde_solta(p, &c, &i)) mover(r, c, i);
         if (aberto) avaliar();
         atualizar();
         return 0;
+    }
     case M_ROTA: receber_rota((Resultado *)l); return 0;
     case M_PRECOS:
         falhou = !l; baixando = 0;
@@ -2177,9 +2391,10 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (splash && w) ab_mostrar(T(L"Aplicando atualização", L"Applying update"), .7f);
         instalar_versao(h, (int)w); if (IsWindow(h)) atualizar(); return 0;
     case M_BANDEJA:
-        if (l != WM_LBUTTONUP && l != WM_RBUTTONUP) return 0;
+        if (l == WM_RBUTTONUP) { menu_bandeja(h); return 0; }
+        if (l != WM_LBUTTONUP) return 0;
         if (escondido()) { detonado = 0; ajustar_ritmo(h); } // só volta; as listas abrem no clique seguinte
-        else config = config ? 0 : RUNAS;
+        else { viu_guia(); config = config ? 0 : RUNAS; }
         atualizar();
         return 0;
     case WM_DESTROY: if (h == tela) { salvar(); PostQuitMessage(0); } return 0;
@@ -2200,6 +2415,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE ant, LPSTR cmd, int mostrar) {
     SetProcessDPIAware();
     HDC d = GetDC(NULL); esc = GetDeviceCaps(d, LOGPIXELSX) / 96.f; ReleaseDC(NULL, d);
     preparar_pasta();
+    if (GetFileAttributesA(ini) == INVALID_FILE_ATTRIBUTES) WritePrivateProfileStringA("regras", "guia", "0", ini); // primeira vez: quem atualiza já tem o arquivo
     nomes_da_troca(); DeleteFileW(atu_novo); // download que não chegou a ser usado
     limpar_sobras(); // de uma troca feita com o programa aberto
     criar_fontes();
@@ -2216,6 +2432,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE ant, LPSTR cmd, int mostrar) {
     preparar_modelos();
     ab_mostrar(T(L"Carregando runas e configurações", L"Loading runes and settings"), .1f);
     carregar();
+    if (!GetPrivateProfileIntA("regras", "guia", 1, ini)) config = GUIA; // até você fechar o guia
+    alt_tela = GetSystemMetrics(SM_CYSCREEN); criar_fontes(); // agora com o tamanho de painel salvo
     WNDCLASSW c = {.lpfnWndProc = proc, .hInstance = inst, .lpszClassName = L"ExpeditionOverlay", .hCursor = LoadCursor(NULL, IDC_ARROW)};
     c.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
     RegisterClassW(&c);
@@ -2232,8 +2450,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE ant, LPSTR cmd, int mostrar) {
         SetLayeredWindowAttributes(etiqueta[j], 0, 225, LWA_ALPHA);
     }
     janela_rota = CreateWindowExW(ex | WS_EX_TRANSPARENT, L"ExpeditionOverlay", L"ExpeditionOverlay rota", WS_POPUP, 0, 0, 10, 10, NULL, NULL, inst, NULL);
-    tela = CreateWindowExW(ex, L"ExpeditionOverlay", L"ExpeditionOverlay", WS_POPUP, x, y, px(LARG), px(altura()), NULL, NULL, inst, NULL);
-    SetLayeredWindowAttributes(tela, 0, 240, LWA_ALPHA);
+    tela = CreateWindowExW(ex, L"ExpeditionOverlay", L"ExpeditionOverlay", WS_POPUP, x, y, pp(largura()), pp(altura()), NULL, NULL, inst, NULL);
+    opacidade();
     posicionar();
     atu_avisar_que_abriu(); // se esta é uma versão recém-baixada, a anterior pode fechar
     jogo = FindWindowW(NULL, L"Path of Exile 2"); // com o jogo aberto, a abertura não oferece instalar
@@ -2243,7 +2461,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE ant, LPSTR cmd, int mostrar) {
     abrindo = 0;
     NOTIFYICONDATAW ic = {.cbSize = sizeof ic, .hWnd = tela, .uID = 1, .uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP, .uCallbackMessage = M_BANDEJA,
                           .hIcon = LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0)};
-    wcscpy(ic.szTip, T(L"ExpeditionOverlay: clique para mostrar ou abrir as listas", L"ExpeditionOverlay: click to show or open the lists"));
+    wcscpy(ic.szTip, T(L"ExpeditionOverlay: clique para mostrar ou abrir as listas; botão direito para o menu", L"ExpeditionOverlay: click for the lists, right-click for the menu"));
     if (sem_dados) { // um aviso no canto da tela, sem travar nada
         ic.uFlags |= NIF_INFO; ic.dwInfoFlags = NIIF_WARNING; wcscpy(ic.szInfoTitle, L"ExpeditionOverlay");
         wcscpy(ic.szInfo, T(L"Não consegui gravar na pasta de dados: as opções podem não ser salvas.", L"Cannot write to the data folder: settings may not be saved."));

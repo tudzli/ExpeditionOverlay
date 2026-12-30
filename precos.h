@@ -11,7 +11,7 @@
 enum { VALIDADE = 4 * 3600, ESPERA = 300, M_PRECOS = WM_APP + 1 };
 typedef struct { float ex[N_RECEITAS], divine, chaos, liquid; long long quando; } Precos; // em Exalted; 0 = sem preço
 static Precos precos; static char arq_precos[MAX_PATH], liga[64]; static HWND avisar;
-static volatile LONG baixando, erro_rede; static int falhou; // erro_rede: código HTTP ou do Windows, para saber o motivo
+static volatile LONG baixando; static int falhou;
 
 enum { DIVINE, EXALTED, CHAOS, N_MOEDAS };
 static const wchar_t *nome_moeda[N_MOEDAS] = {L"div", L"ex", L"chaos"};
@@ -122,11 +122,9 @@ static char *buscar(const wchar_t *caminho) { // GET https://api.poe2scout.com<c
         c = WinHttpConnect(s, HOST, PORTA, 0);
     }
     if (c) r = WinHttpOpenRequest(c, L"GET", caminho, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, SEGURO);
-    erro_rede = 0;
     if (r && WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, NULL, 0, 0, 0) && WinHttpReceiveResponse(r, NULL)) {
         DWORD st = 0, t = sizeof st;
         WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, NULL, &st, &t, NULL);
-        if (st != 200) erro_rede = (LONG)st;
         for (ok = st == 200; ok;) {
             if (n + 65536 > cabe) { char *m = cabe < MAXIMO ? realloc(b, (cabe = cabe ? cabe * 2 : 1 << 20) + 1) : NULL; if (!m) { ok = 0; break; } b = m; }
             DWORD li = 0;
@@ -135,7 +133,6 @@ static char *buscar(const wchar_t *caminho) { // GET https://api.poe2scout.com<c
             n += li;
         }
     }
-    if (!ok && !erro_rede) erro_rede = (LONG)GetLastError();
     if (r) WinHttpCloseHandle(r);
     if (c) WinHttpCloseHandle(c);
     if (s) WinHttpCloseHandle(s);
@@ -153,7 +150,7 @@ static DWORD WINAPI tarefa_precos(void *u) {
     if (j && p && ler_resposta(j, p) >= 60) { // menos que isso não é a lista de preços
         wcscpy(cam + n, L"/SnapshotPairs"); char *pares = buscar(cam); // sem eles, valem as médias
         if (pares) ler_pares(pares, p);
-        free(pares); erro_rede = 0;
+        free(pares);
         p->quando = time(NULL);
         char novo[MAX_PATH + 8]; snprintf(novo, sizeof novo, "%s.novo", arq_precos);
         FILE *f = fopen(novo, "w");
