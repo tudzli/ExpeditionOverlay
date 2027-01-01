@@ -37,7 +37,7 @@ static void ab_andar(void) {
         if (atu_ocupado != 2) { ab_precos(); return; }
         LONG n = atu_recebido;
         if (n != ab_recebido) { ab_recebido = n; ab_desde = GetTickCount(); }
-        else if (ha >= PRAZO_PARADO) { wcscpy(ab_aviso, T(L"Download parado. Abrindo a versão atual", L"Download stalled. Opening the current version")); ab_precos(); return; }
+        else if (ha >= PRAZO_PARADO) { wcscpy(ab_aviso, T(L"Download parado. Abrindo a versão atual", L"Download stalled. Opening the current version")); atu_desistiu = 1; ab_precos(); return; }
         float f = atu_release.tamanho ? (float)n / atu_release.tamanho : 0; if (f > 1) f = 1;
         wchar_t t[96]; swprintf(t, 96, T(L"Baixando atualização (%d%%)", L"Downloading update (%d%%)"), (int)(f * 100));
         ab_mostrar(t, .4f + .3f * f);
@@ -47,7 +47,7 @@ static void ab_andar(void) {
         ab_ir(AB_PRONTO, T(L"Pronto", L"Ready"), 1);
     } else if (ab_fase == AB_PRONTO && ha >= (*ab_aviso ? LER_AVISO : LER_PRONTO)) ab_fim = 1;
 }
-static void ab_desenhar(HWND h) {
+static void ab_desenhar(HWND h) { ONDE(650);
     PAINTSTRUCT ps; RECT t; GetClientRect(h, &t);
     HDC d = BeginPaint(h, &ps), dc = CreateCompatibleDC(d), img = CreateCompatibleDC(d);
     HBITMAP b = CreateCompatibleBitmap(d, t.right, t.bottom), velho = SelectObject(dc, b);
@@ -147,7 +147,7 @@ static void ab_tirar(void) {
     fundo = NULL;
 }
 // Fica até ficar pronto. 1 = abrir o app; 0 = fechado por você ou trocado pela versão nova.
-static int ab_rodar(void) {
+static int ab_rodar(void) { ONDE(110);
     ab_ir(AB_VERSAO, T(L"Buscando atualização", L"Checking for updates"), .2f);
     SetTimer(splash, T_ABRIR, 50, NULL);
     for (MSG msg; !ab_fim && !ab_fechou;) {

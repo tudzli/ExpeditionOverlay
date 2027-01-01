@@ -26,7 +26,7 @@ static void quadro_devolver(void) {
 static void quadro_soltar(void) { quadro_parar(); SOLTAR(qd.copia); quadro_devolver(); SOLTAR(qd.saida); SOLTAR(qd.ctx); SOLTAR(qd.dev); qd.monitor = NULL; qd.volta = 0; qd.pretas = 0; }
 static int quadro_falhou(DWORD espera) { quadro_soltar(); qd.volta = GetTickCount() + espera; if (!qd.volta) qd.volta = 1; return 0; }
 
-static int quadro_abrir(HMONITOR m) {
+static int quadro_abrir(HMONITOR m) { ONDE(240);
     MONITORINFO i_ = {.cbSize = sizeof i_};
     if (!GetMonitorInfoW(m, &i_)) return 0;
     if (qd.monitor && (qd.monitor != m || !EqualRect(&i_.rcMonitor, &qd.vista))) quadro_soltar(); // outro monitor, ou este mudou de tamanho ou de lugar
@@ -95,7 +95,7 @@ static int quadro_ler(void) {
     return 0;
 }
 // O jogo dentro da foto; 0 = fora do monitor.
-static int quadro_do_jogo(HWND jogo_, Imagem *im) {
+static int quadro_do_jogo(HWND jogo_, Imagem *im) { ONDE(230);
     RECT c; POINT o = {0, 0};
     if (!qd.px || !GetClientRect(jogo_, &c) || !ClientToScreen(jogo_, &o)) return 0;
     if (o.x < qd.area.left || o.y < qd.area.top || o.x + c.right > qd.area.right || o.y + c.bottom > qd.area.bottom) return 0;

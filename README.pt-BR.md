@@ -52,5 +52,11 @@ Em **Opções > Programa** dá para ajustar o tamanho (90% a 150%) e a transpar�
 
 A lista completa de funções, o que o programa lê e acessa, como o cálculo é feito e os limites conhecidos estão no [README em inglês](README.md). Créditos em [AVISOS.md](AVISOS.md).
 
+## Relatar um problema
+O programa mantém um registro de erros curto, `error-log.txt`, na pasta de dados (`%LOCALAPPDATA%\ExpeditionOverlay`), com as últimas 10 sessões. **Ele fica só no seu PC; nada é enviado.** Para relatar um problema, clique em **Options > Program > Copy error report** e cole na mensagem. Se o programa fechar sozinho, abra de novo antes de copiar.
+
+## Preços
+Com o programa aberto, os preços são atualizados a cada 5 minutos, só no refúgio, na cidade ou com o jogo fechado (cerca de 6 MB por atualização, antes da compressão).
+
 ## Licença
 Copyright (c) 2026 tudzli. Licença [PolyForm Strict 1.0.0](LICENSE.md). Em resumo: você pode usar o app para fins pessoais e não comerciais. Não pode redistribuir ou republicar, alterar, criar versões derivadas nem usar comercialmente. Este resumo não substitui o texto da licença, que está em inglês. Partes de terceiros e imagens do jogo seguem os próprios termos (veja [AVISOS.md](AVISOS.md)).

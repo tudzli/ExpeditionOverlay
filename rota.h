@@ -5,10 +5,18 @@
 #include "icone_det.h"
 #include "icone_exp.h"
 #include "afixos.h"
-enum { RW = 2600, RH = 1700, ROX = 340, ROY = 310, MAX_REM = 16, MAX_CAND = MAX_REM * 9 + 1, MAX_EXP = 99, SEM = 255 }; // MAX_EXP só dimensiona as tabelas: quem manda é o número do botão do jogo. SEM = não há caminho
+// RW = a tela mais larga (32:9, 3840 u) com ROX de folga de cada lado. MAX_CAND = os 9 de cada remnant, os pontos entre vizinhos e o detonador; a posição de um cabe num byte, e SEM fica de fora.
+enum { RW = 4520, RH = 1700, ROX = 340, ROY = 310, MAX_REM = 16, MAX_CAND = 255, MAX_EXP = 99, SEM = 255 }; // MAX_EXP só dimensiona as tabelas: quem manda é o número do botão do jogo. SEM = não há caminho
+#ifndef __AVX2__
 typedef struct { uint8_t *votos, *vistos, *azul; int quadros; } Contorno;
 enum { TAM_BITS = RW * RH };
 #define PINTAR_TINTA(t, k) ((t)[k] = 1)
+#else /* __AVX2__ */
+typedef struct { uint8_t *votos, *vistos, *azul; int quadros; } Contorno; // azul e tinta: um bit por ponto
+enum { TAM_BITS = RW * RH / 8 + 8 }; // com sobra para ler 8 pontos de uma vez
+#define TEM_BIT(t, k) ((t)[(k) >> 3] >> ((k) & 7) & 1)
+#define PINTAR_TINTA(t, k) ((t)[(k) >> 3] |= (uint8_t)(1 << ((k) & 7)))
+#endif /* __AVX2__ */
 typedef struct { float x, y; int n, ouro_n; int runa[MAX_CASAS], ouro[MAX_CASAS]; float valor; } Remanescente; // valor em divines, 0 = sem preço
 typedef struct { float x, y; int rem; } Explosivo; // rem = quais remnants ele estoura (bits); 0 = só ligação
 typedef struct { float x, y; int perna; } PontoRota;
@@ -16,7 +24,7 @@ typedef struct { int n, runa[MAX_CASAS], ouro[MAX_CASAS], linha; float valor; } 
 typedef struct {
     Opcao op[MAX_REM][MAX_LINHAS]; int nop[MAX_REM], usa[MAX_REM], era[MAX_REM]; // linhas que ainda dá para escolher em cada um; usa = a que a rota pede, era = a que está gravada (-1 = altar ainda sem escolha)
     Remanescente r[MAX_REM]; int nr, max_exp, rush, ja; float det_x, det_y, alcance, raio, filtro; // det = de onde a rota parte; ja = remnants (bits) que os explosivos já postos pegam
-    float peso[N_RUNAS]; // quanto cada runa ativa aumenta o loot
+    float peso[N_RUNAS], chaos[N_RUNAS], chaos_div; // quanto cada runa ativa aumenta o loot; chaos = o que rende por runa coberta
 } Pedido;
 typedef struct { int ne, nl, nrem, ordem[MAX_REM]; Explosivo e[MAX_EXP]; PontoRota l[512]; float garantido, juice; } Rota; // ordem 0 = fora da rota
 #define K_CHAO .80f // o mapa é inclinado: um passo na vertical aparece menor
@@ -26,15 +34,30 @@ static float dist_chao(float x, float y, float X, float Y) { return hypotf(x - X
 // ---------- contorno ----------
 // A linha do contorno fica parada no mapa e o cenário atrás muda conforme você anda: conta em quantas fotos cada ponto era linha.
 static int contorno_iniciar(Contorno *c) {
+#ifndef __AVX2__
     if (!c->votos) { c->votos = calloc((size_t)RW * RH, 1); c->vistos = calloc((size_t)RW * RH, 1); c->azul = calloc((size_t)RW * RH, 1); }
     else { memset(c->votos, 0, (size_t)RW * RH); memset(c->vistos, 0, (size_t)RW * RH); memset(c->azul, 0, (size_t)RW * RH); }
+#else /* __AVX2__ */
+    if (!c->votos) { c->votos = calloc((size_t)RW * RH, 1); c->vistos = calloc((size_t)RW * RH, 1); c->azul = calloc(TAM_BITS, 1); }
+    else { memset(c->votos, 0, (size_t)RW * RH); memset(c->vistos, 0, (size_t)RW * RH); memset(c->azul, 0, TAM_BITS); }
+#endif /* __AVX2__ */
     c->quadros = 0;
     return c->votos && c->vistos && c->azul;
 }
 // fora = retângulos da tela (x0, y0, x1, y1) que não são o jogo; tinta = onde a própria rota está desenhada, ou NULL.
+#ifdef __AVX2__
+typedef int16_t v8h __attribute__((vector_size(16), aligned(2)));
+#endif /* __AVX2__ */
 static void contorno_aprender(Contorno *c, const Imagem *im, float H, float dx, float dy, const int (*fora)[4], int nf, const uint8_t *tinta) {
+#ifndef __AVX2__
     enum { B = 7 };
+#else /* __AVX2__ */
+    enum { B = 7, NZ = 2 * B + 2, NA = 8 }; // a conta de um ponto só olha 15 linhas: guarda 16 da soma e 8 da cor (uns 170 KB em vez de 12 MB, e cabem no cache)
+    static int16_t *a; static int32_t *z; static int tem, tem_w, *xi; static float tem_h; static uint32_t *lin;
+    if (!im) { free(a); free(z); free(xi); free(lin); a = NULL; z = NULL; xi = NULL; lin = NULL; tem = 0; return; } // fora da ilha
+#endif /* __AVX2__ */
     float s = H / 1080; int w = (int)(im->w / s), h = 1080;
+#ifndef __AVX2__
     int16_t *a = malloc((size_t)w * h * 2); int32_t *z = calloc((size_t)(w + 1) * (h + 1), 4);
     if (a && z && c->quadros < 250) {
         for (int y = 0; y < h; y++) {
@@ -44,8 +67,28 @@ static void contorno_aprender(Contorno *c, const Imagem *im, float H, float dx, 
                 int v = p[0] * 20 - p[1] * 11 - p[2] * 9; // roxo claro: azul acima da média de verde e vermelho
                 a[(size_t)y * w + x] = (int16_t)v; t += v;
                 z[(size_t)(y + 1) * (w + 1) + x + 1] = z[(size_t)y * (w + 1) + x + 1] + t;
+#else /* __AVX2__ */
+    if (!tem || tem_w != im->w || tem_h != H) { free(a); free(z); free(xi); free(lin); a = malloc((size_t)w * NA * 2); z = calloc((size_t)(w + 1) * NZ, 4); xi = malloc(w * 4); lin = malloc(w * 4 + 32); tem = a && z && xi && lin ? w : 0; tem_w = im->w; tem_h = H; if (tem) for (int x = 0; x < w; x++) xi[x] = (int)((x + .5f) * s); }
+    if (!tem || c->quadros >= 250) return;
+    int ox = (int)floorf(-dx / s + .5f) + ROX, oy = (int)floorf(-dy / s + .5f) + ROY;
+    #define ZL(Y) (z + (size_t)((Y) & (NZ - 1)) * (w + 1))
+    memset(z, 0, (size_t)(w + 1) * 4);
+    for (int feita = 0; feita < h; feita++) {
+        {
+            const uint8_t *l = im->px + (size_t)(int)((feita + .5f) * s) * im->passo; int32_t t = 0;
+            const uint32_t *f = (const uint32_t *)l; int16_t *d = a + (size_t)(feita & (NA - 1)) * w; const int32_t *cima = ZL(feita) + 1; int32_t *q = ZL(feita + 1) + 1; int x = 0;
+            if (xi[w - 1] != w - 1) { for (int i = 0; i < w; i++) lin[i] = f[xi[i]]; f = lin; }
+            for (; x + 8 <= w; x += 8) { // roxo claro: azul acima da média de verde e vermelho
+                vi p = v_ler(f + x), v = V_B(p) * 20 - V_G(p) * 11 - V_R(p) * 9; *(v8h *)(d + x) = __builtin_convertvector(v, v8h);
+                v += __builtin_shuffle(v, (vi){0}, (vi){8, 0, 1, 2, 8, 4, 5, 6}); v += __builtin_shuffle(v, (vi){0}, (vi){8, 8, 0, 1, 8, 8, 4, 5}); v += __builtin_shuffle(v, (vi){0}, (vi){8, 8, 8, 8, 3, 3, 3, 3});
+                v += t; t = v[7]; v += v_ler(cima + x); memcpy(q + x, &v, 32);
+#endif /* __AVX2__ */
             }
+#ifdef __AVX2__
+            for (; x < w; x++) { const uint8_t *p = (const uint8_t *)(f + x); int v = p[0] * 20 - p[1] * 11 - p[2] * 9; d[x] = (int16_t)v; t += v; q[x] = cima[x] + t; }
+#endif /* __AVX2__ */
         }
+#ifndef __AVX2__
         int ox = (int)floorf(-dx / s + .5f) + ROX, oy = (int)floorf(-dy / s + .5f) + ROY;
         for (int y = B; y < h - B; y++) {
             int Y = y + oy;
@@ -55,20 +98,67 @@ static void contorno_aprender(Contorno *c, const Imagem *im, float H, float dx, 
                 if (X < 0 || X >= RW) continue;
                 size_t k = (size_t)Y * RW + X;
                 if (tinta && tinta[k]) continue;
+#else /* __AVX2__ */
+        int y = feita - B, Y = y + oy;
+        if (y < B || Y < 0 || Y >= RH) continue;
+        const int32_t *zb = ZL(y + B + 1), *zt = ZL(y - B); const int16_t *la = a + (size_t)(y & (NA - 1)) * w; const uint8_t *foto_l = im->px + (size_t)(int)((y + .5f) * s) * im->passo;
+        for (int x = B; x < w - B; x++) {
+            int X = x + ox, pula = 0; uint32_t claros = 1;
+            if (X < 0 || X >= RW) continue;
+            size_t k = (size_t)Y * RW + X;
+            if (x + 8 <= w - B && X + 8 <= RW) { // sem tinta nem janela minha: oito de uma vez, e só os claros vão para a conta da cor
+                int livre = 1; uint16_t b16 = 0; if (tinta) memcpy(&b16, tinta + (k >> 3), 2);
+                for (int i = 0; i < nf; i++) livre &= x + 8 <= fora[i][0] || x >= fora[i][2] || y < fora[i][1] || y >= fora[i][3];
+                if (livre && !(b16 >> (k & 7) & 255)) {
+                    vi m = v_ler(zb + x + B + 1) - v_ler(zt + x + B + 1) - v_ler(zb + x - B) + v_ler(zt + x - B), A = __builtin_convertvector(*(const v8h *)(la + x), vi);
+                    claros = v_bits(A * 225 - m > 180 * 225 - 226);
+                    uint64_t v; memcpy(&v, c->vistos + k, 8); v += 0x0101010101010101ull; memcpy(c->vistos + k, &v, 8);
+                    memcpy(&b16, c->azul + (k >> 3), 2); if (b16 >> (k & 7) & 255) { b16 &= (uint16_t)~(255u << (k & 7)); memcpy(c->azul + (k >> 3), &b16, 2); }
+                    pula = 8;
+                }
+            }
+            if (!pula) {
+                if (tinta && TEM_BIT(tinta, k)) continue;
+#endif /* __AVX2__ */
                 for (int i = 0; i < nf; i++) if (x >= fora[i][0] && x < fora[i][2] && y >= fora[i][1] && y < fora[i][3]) { x = fora[i][2] - 1; pula = 1; break; }
                 if (pula) continue;
+#ifndef __AVX2__
                 int32_t m = z[(size_t)(y + B + 1) * (w + 1) + x + B + 1] - z[(size_t)(y - B) * (w + 1) + x + B + 1] - z[(size_t)(y + B + 1) * (w + 1) + x - B] + z[(size_t)(y - B) * (w + 1) + x - B];
                 c->vistos[k]++; c->azul[k] = 0;
                 if (a[(size_t)y * w + x] - m / ((2 * B + 1) * (2 * B + 1)) <= 20 * 9) continue;
+#else /* __AVX2__ */
+                c->vistos[k]++; c->azul[k >> 3] &= (uint8_t)~(1 << (k & 7));
+            }
+            for (; claros; claros &= claros - 1) {
+                int e = __builtin_ctz(claros), x_ = x + e; size_t q = k + e;
+                int32_t m = zb[x_ + B + 1] - zt[x_ + B + 1] - zb[x_ - B] + zt[x_ - B];
+                if (la[x_] - m / ((2 * B + 1) * (2 * B + 1)) <= 20 * 9) continue;
+#endif /* __AVX2__ */
                 // A linha é de um lilás claro bem certo; fogo, gelo e brilho do cenário têm contraste parecido, mas não essa cor.
+#ifndef __AVX2__
                 const uint8_t *p = im->px + (size_t)(int)((y + .5f) * s) * im->passo + (int)((x + .5f) * s) * 4; int luz = (p[1] + p[2]) / 2, lilas = p[0] - luz, vm = p[2] - p[1];
                 c->votos[k] += lilas > 14 && lilas < 95 && vm > -18 && vm < 34 && luz > 80 && luz < 222;
                 c->azul[k] = p[0] > 168 && p[0] < 200 && p[1] > 124 && p[1] < 153 && p[2] < 132; // azul = ali o mapa ainda não foi visto; some quando você passa, então vale a última foto
+#else /* __AVX2__ */
+                const uint8_t *p = foto_l + (int)((x_ + .5f) * s) * 4; int luz = (p[1] + p[2]) / 2, lilas = p[0] - luz, vm = p[2] - p[1];
+                if (lilas > 14 && lilas < 95 && vm > -18 && vm < 34 && luz > 80 && luz < 222) c->votos[q]++; // só escreve onde há linha: o resto da memória nem é usado
+                if (p[0] > 168 && p[0] < 200 && p[1] > 124 && p[1] < 153 && p[2] < 132) c->azul[q >> 3] |= (uint8_t)(1 << (q & 7)); // azul = ali o mapa ainda não foi visto; some quando você passa, então vale a última foto
+#endif /* __AVX2__ */
             }
+#ifdef __AVX2__
+            if (pula) x += 7;
+#endif /* __AVX2__ */
         }
+#ifndef __AVX2__
         c->quadros++;
+#endif /* ! __AVX2__ */
     }
+#ifndef __AVX2__
     free(a); free(z);
+#else /* __AVX2__ */
+    #undef ZL
+    c->quadros++;
+#endif /* __AVX2__ */
 }
 
 // ---------- chão ----------
@@ -112,7 +202,11 @@ static int chao_montar(const Contorno *c, const float (*semente)[2], int ns, Cha
     if (w < 100 || h < 100) return 0;
     size_t t = (size_t)w * h; uint8_t *l = calloc(t, 1), *f = malloc(t); int *q = malloc(t * sizeof(int)); int ok = l && f && q;
     if (ok) {
+#ifndef __AVX2__
         for (int y = 1; y < h - 1; y++) for (int x = 1; x < w - 2; x++) { size_t k = (size_t)(y + y0) * RW + x + x0; int n = c->vistos[k]; l[(size_t)y * w + x] = n && ((c->votos[k] * 3 >= n && (c->votos[k] > 1 || n < 4)) || c->azul[k]); }
+#else /* __AVX2__ */
+        for (int y = 1; y < h - 1; y++) for (int x = 1; x < w - 2; x++) { size_t k = (size_t)(y + y0) * RW + x + x0; int n = c->vistos[k]; l[(size_t)y * w + x] = n && ((c->votos[k] * 3 >= n && (c->votos[k] > 1 || n < 4)) || TEM_BIT(c->azul, k)); }
+#endif /* __AVX2__ */
         // Pedaços pequenos são ícones, não contorno.
         memcpy(f, l, t);
         for (size_t i = 0; i < t; i++) if (f[i]) {
@@ -254,33 +348,74 @@ static int achar_detonador(const Imagem *im, float H, float y0, float y1, float 
     float s = H / 1080, melhor = 0; int m = (int)(14 * s) + 2;
     #define DET(X, Y) (im->px + (size_t)(int)(y + (Y) * s + .5f) * im->passo + (int)(x + (X) * s + .5f) * 4)
     #define DLUZ(q) ((q)[0] + (q)[1] + (q)[2])
-    struct { int o; uint8_t papel, canto, c[3]; } t[22 * 13]; int nt = 0; // onde cada ponto do desenho cai na foto: igual em toda posição
+    struct { int o; uint8_t papel, canto, c[3]; } t[22 * 13]; // canto 5..9 = o mesmo grupo 0..4, no meio à esquerda (o nome pode cobrir)
+    int nt = 0; // onde cada ponto do desenho cai na foto: igual em toda posição
     #define DESLOC(X, Y) ((int)floorf((Y) * s + .5f) * im->passo + (int)floorf((X) * s + .5f) * 4)
     for (int j = 0; j < 22; j++) for (int i = 0; i < 13; i++) if (icone_det[j][i][3] == 1 || icone_det[j][i][3] == 2) {
-        t[nt].o = DESLOC(i - 6, j - 14); t[nt].papel = icone_det[j][i][3]; t[nt].canto = j >= 16 ? 4 : (j < 11 && i > 5) | (j < 14 && i > 6) << 1; memcpy(t[nt++].c, icone_det[j][i], 3);
+        t[nt].o = DESLOC(i - 6, j - 14); t[nt].papel = icone_det[j][i][3]; t[nt].canto = j >= 16 ? 4 : (j < 11 && i > 5) | (j < 14 && i > 6) << 1; if (i < 7 && j >= 6 && j < 16) t[nt].canto += 5; memcpy(t[nt++].c, icone_det[j][i], 3);
     }
-    int oe = DESLOC(2, 2), of = DESLOC(-2, 3), og = DESLOC(-5, -3);
+#ifdef __AVX2__
+    struct { int a, b, canto; __m256i c; } par[22 * 13]; int np_ = 0; uint8_t feito[22 * 13] = {0}; vi fixo[10][3]; memset(fixo, 0, sizeof fixo); // os pontos que sempre contam vão de dois em dois; as somas do desenho neles já ficam prontas
+    for (int i = 0; i < nt; i++) if (t[i].papel != 2 && !feito[i]) {
+        int j = i + 1; while (j < nt && (t[j].papel == 2 || feito[j] || t[j].canto != t[i].canto)) j++;
+        par[np_].a = t[i].o; par[np_].b = j < nt ? t[j].o : -1; par[np_].canto = t[i].canto; par[np_++].c = _mm256_set1_epi32(t[i].c[0] | (j < nt ? t[j].c[0] << 16 : 0));
+        fixo[t[i].canto][0] += t[i].c[0]; fixo[t[i].canto][1] += t[i].c[0] * t[i].c[0]; fixo[t[i].canto][2] += 1;
+        if (j < nt) { fixo[t[i].canto][0] += t[j].c[0]; fixo[t[i].canto][1] += t[j].c[0] * t[j].c[0]; fixo[t[i].canto][2] += 1; feito[j] = 1; }
+    }
+    struct { int o, canto; uint8_t c; } solto[22 * 13]; int ns = 0; for (int i = 0; i < nt; i++) if (t[i].papel == 2) { solto[ns].o = t[i].o; solto[ns].canto = t[i].canto; solto[ns++].c = t[i].c[0]; }
+#endif /* __AVX2__ */
+    int oe = DESLOC(2, 2), of = DESLOC(-2, 3), og = DESLOC(-5, -3), oh = DESLOC(1, -2);
+#ifndef __AVX2__
     for (int y = y0 > m ? (int)y0 : m; y < y1 && y < im->h - m; y++) for (int x = m; x < im->w - m; x++) {
+#else /* __AVX2__ */
+    for (int y = y0 > m ? (int)y0 : m; y < y1 && y < im->h - m; y++) for (int x = m, pronto = 0; x < im->w - m; x++) {
+#endif /* __AVX2__ */
         if (x > im->w - .21f * H && y < .265f * H) break; // o minimapa do canto tem o mesmo ícone
         const uint8_t *p = im->px + (size_t)y * im->passo + x * 4, *e = p + oe;
+#ifdef __AVX2__
+        if (x + 8 <= im->w - m && (y >= .265f * H || x + 8 <= im->w - .21f * H)) {
+            if (x < pronto) goto um;
+            vi E = v_luz(v_ler(e)), vale = (E <= 260) & (v_luz(v_ler(p + of)) <= 260) & ((v_luz(v_ler(p + og)) >= E + 90) | (v_luz(v_ler(p + oh)) >= E + 90));
+            if (!v_bits(vale)) { x += 7; continue; }
+            vi S[10][6] = {{{0}}}; // só o azul: já derruba quase tudo
+            for (int i = 0; i < 10; i++) { S[i][1] = fixo[i][0]; S[i][4] = fixo[i][1]; S[i][5] = fixo[i][2]; }
+            for (int i = 0; i < np_; i++) {
+                __m256i u = _mm256_and_si256((__m256i)v_ler(p + par[i].a), _mm256_set1_epi32(255)); vi *z = S[par[i].canto];
+                if (par[i].b != -1) u = _mm256_or_si256(u, _mm256_slli_epi32(_mm256_and_si256((__m256i)v_ler(p + par[i].b), _mm256_set1_epi32(255)), 16));
+                z[0] += (vi)_mm256_madd_epi16(u, _mm256_set1_epi16(1)); z[2] += (vi)_mm256_madd_epi16(u, par[i].c); z[3] += (vi)_mm256_madd_epi16(u, u);
+            }
+            for (int i = 0; i < ns; i++) { // o X amarelo pode cobrir estes: aí não contam
+                vi q = v_ler(p + solto[i].o), u = V_B(q), v = {0}, um_ = {0}, *z = S[solto[i].canto]; v += solto[i].c; um_ += 1;
+                vi fica = ~((V_R(q) - u > 45) & (V_G(q) - u > 25)); u &= fica; v &= fica; um_ &= fica;
+                z[0] += u; z[1] += v; z[2] += v_mul(u, v); z[3] += v_mul(u, u); z[4] += v_mul(v, v); z[5] += um_;
+            }
+            vi N[5][6], vivo = {0}, E5[6] = {{0}}; for (int c = 0; c < 5; c++) for (int i = 0; i < 6; i++) { E5[i] += S[c + 5][i]; S[c][i] += S[c + 5][i]; }
+            for (int i = 0; i < 6; i++) { N[3][i] = S[0][i] + S[1][i] + S[2][i] + S[3][i]; N[0][i] = N[3][i] + S[4][i]; N[1][i] = S[0][i] + S[2][i] + S[4][i]; N[2][i] = S[0][i] + S[1][i] + S[4][i]; N[4][i] = N[0][i] - E5[i]; }
+            for (int i = 0; i < 5; i++) { vf n = v_f(N[i][5]), a = v_f(N[i][0]), b = v_f(N[i][1]); vivo |= v_f(N[i][2]) - a * b / n >= .59f * v_raiz((v_f(N[i][3]) - a * a / n) * (v_f(N[i][4]) - b * b / n)); }
+            if (!v_bits(vale & vivo)) { x += 7; continue; }
+            pronto = x + 8;
+        }
+        um:;
+#endif /* __AVX2__ */
         if (DLUZ(e) > 260) continue; // lado direito da caixa: escuro
-        const uint8_t *f = p + of, *g = p + og; // frente escura, canto da tampa claro
-        if (DLUZ(f) > 260 || DLUZ(g) < DLUZ(e) + 90) continue;
-        float ab[4] = {0}, aa[4] = {0}, bb[4] = {0}, nota = 0; // 0 = inteira, 1 e 2 = sem um dos cantos, 3 = sem o pé
+        const uint8_t *f = p + of, *g = p + og, *g2 = p + oh; // frente escura, canto da tampa (ou o meio dela) claro
+        if (DLUZ(f) > 260 || (DLUZ(g) < DLUZ(e) + 90 && DLUZ(g2) < DLUZ(e) + 90)) continue;
+        float ab[5] = {0}, aa[5] = {0}, bb[5] = {0}, nota = 0; // 0 = inteira, 1 e 2 = sem um dos cantos, 3 = sem o pé, 4 = sem o meio à esquerda
         for (int k = 0; k < 3; k++) {
-            float S[5][6] = {{0}};
+            float S[10][6] = {{0}}, E[6] = {0}; // E = o que o nome cobre quando vem da esquerda
             for (int i = 0; i < nt; i++) {
                 const uint8_t *q = p + t[i].o;
                 if (t[i].papel == 2 && q[2] - q[0] > 45 && q[1] - q[0] > 25) continue;
                 float u = q[k], v = t[i].c[k], *z = S[t[i].canto];
                 z[0] += u; z[1] += v; z[2] += u * v; z[3] += u * u; z[4] += v * v; z[5]++;
             }
-            float N[4][6]; for (int i = 0; i < 6; i++) { N[3][i] = S[0][i] + S[1][i] + S[2][i] + S[3][i]; N[0][i] = N[3][i] + S[4][i]; N[1][i] = S[0][i] + S[2][i] + S[4][i]; N[2][i] = S[0][i] + S[1][i] + S[4][i]; }
+            for (int c = 0; c < 5; c++) for (int i = 0; i < 6; i++) { E[i] += S[c + 5][i]; S[c][i] += S[c + 5][i]; }
+            float N[5][6]; for (int i = 0; i < 6; i++) { N[3][i] = S[0][i] + S[1][i] + S[2][i] + S[3][i]; N[0][i] = N[3][i] + S[4][i]; N[1][i] = S[0][i] + S[2][i] + S[4][i]; N[2][i] = S[0][i] + S[1][i] + S[4][i]; N[4][i] = N[0][i] - E[i]; }
             int vivo = 0;
-            for (int i = 0; i < 4; i++) { float *z = N[i]; ab[i] += z[2] - z[0] * z[1] / z[5]; aa[i] += z[3] - z[0] * z[0] / z[5]; bb[i] += z[4] - z[1] * z[1] / z[5]; vivo |= ab[i] >= .6f * sqrtf(aa[i] * bb[i]); }
-            if (!vivo) { aa[0] = aa[1] = aa[2] = aa[3] = 0; break; } // já não é
+            for (int i = 0; i < 5; i++) { float *z = N[i]; ab[i] += z[2] - z[0] * z[1] / z[5]; aa[i] += z[3] - z[0] * z[0] / z[5]; bb[i] += z[4] - z[1] * z[1] / z[5]; vivo |= ab[i] >= .6f * sqrtf(aa[i] * bb[i]); }
+            if (!vivo) { memset(aa, 0, sizeof aa); break; } // já não é
         }
-        for (int i = 0; i < 4; i++) if (aa[i] > 0) nota = fmaxf(nota, ab[i] / sqrtf(aa[i] * bb[i]) - (i == 3 ? .815f : i ? .80f : .765f));
+        for (int i = 0; i < 5; i++) if (aa[i] > 0) nota = fmaxf(nota, ab[i] / sqrtf(aa[i] * bb[i]) - (i > 2 ? .815f : i ? .80f : .765f));
         if (nota > melhor) { melhor = nota; *ox = (float)x; *oy = y - 4 * s; }
     }
     return melhor > 0;
@@ -302,6 +437,9 @@ static int achar_eu_em(const Imagem *im, float H, const int *onde, float *ox, fl
     for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) { // embaixo fica a barra do jogo
         if (x > im->w - .21f * H && y < .265f * H) break; // o minimapa
         const uint8_t *q = im->px + (size_t)y * im->passo + x * 4; int d = 0;
+#ifdef __AVX2__
+        if (x + 8 <= x1) { vi p = v_ler(q), R = V_R(p); if (!v_bits((R >= 150) & (R - V_B(p) >= 80) & (R - V_G(p) >= 50))) { x += 7; continue; } }
+#endif /* __AVX2__ */
         if (q[2] < 150 || q[2] - q[0] < 80 || q[2] - q[1] < 50) continue;
         for (int i = 0; i < N_EU && d < melhor; i++) { q = DET(eu[i].x, eu[i].y); for (int k = 0; k < 3; k++) d += abs(q[k] - eu[i].c[k]); }
         if (d < melhor) { melhor = d; *ox = x - .5f * s; *oy = y + .5f * s; }
@@ -312,6 +450,9 @@ static int achar_eu_em(const Imagem *im, float H, const int *onde, float *ox, fl
     for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
         if (x > im->w - .21f * H && y < .265f * H) break;
         const uint8_t *q = im->px + (size_t)y * im->passo + x * 4; float qc = 0, d = 0;
+#ifdef __AVX2__
+        if (x + 8 <= x1) { vi p = v_ler(q), R = V_R(p); if (!v_bits((R >= 135) & (R - V_B(p) >= 70) & (R - V_G(p) >= 40))) { x += 7; continue; } }
+#endif /* __AVX2__ */
         if (q[2] < 135 || q[2] - q[0] < 70 || q[2] - q[1] < 40) continue;
         for (int i = 0; i < N_EU; i++) { q = DET(eu[i].x, eu[i].y); for (int k = 0; k < 3; k++) qc += (float)q[k] * eu[i].c[k]; }
         float g = qc / cc; // o brilho que melhor explica o que está ali
@@ -340,6 +481,9 @@ static int medir_circulo(const Imagem *im, float H, const int (*fora)[4], int nf
     if (!p) return 0;
     for (int y = 0; y < im->h; y++) for (int x = 0; x < im->w; x++) {
         const uint8_t *q = im->px + (size_t)y * im->passo + x * 4; int k = 0;
+#ifdef __AVX2__
+        if (x + 8 <= im->w) { vi v = v_ler(q), G = V_G(v); if (!v_bits((G >= 171) & (G - V_B(v) >= 71) & (G - V_R(v) >= 71))) { x += 7; continue; } }
+#endif /* __AVX2__ */
         if (q[1] < 171 || q[1] - q[0] < 71 || q[1] - q[2] < 71) continue;
         for (int i = 0; i < nf && !k; i++) k = x >= fora[i][0] && x < fora[i][2] && y >= fora[i][1] && y < fora[i][3];
         if (k) continue;
@@ -347,6 +491,11 @@ static int medir_circulo(const Imagem *im, float H, const int (*fora)[4], int nf
         int d = n < MAXP ? n++ : (int)(z % (uint32_t)++visto); if (n == MAXP && !visto) visto = MAXP;
         if (d < MAXP) tela_chao((float)x, (float)y, (float)im->w, H, &p[d][0], &p[d][1]);
     }
+#ifdef __AVX2__
+    static float ax_[1504 + 8], ay_[1504 + 8]; int na = 0, folga = 1 + n / 1500;
+    for (int i = 0; i < n && na < 1504; i += folga) { ax_[na] = p[i][0]; ay_[na++] = p[i][1]; }
+    for (int i = na; i < na + 8 && i < 1512; i++) ax_[i] = ay_[i] = 1e9f; // completa o último grupo de oito com pontos que não contam
+#endif /* __AVX2__ */
     for (int t = 0; n >= 200 && t < 6000; t++) { // três pontos dão um círculo; fica o que passa por mais pontos
         const float *q[3]; for (int i = 0; i < 3; i++) { z ^= z << 13; z ^= z >> 17; z ^= z << 5; q[i] = p[z % (uint32_t)n]; }
         float ax = q[1][0] - q[0][0], ay = q[1][1] - q[0][1], bx = q[2][0] - q[0][0], by = q[2][1] - q[0][1], d = 2 * (ax * by - ay * bx);
@@ -354,6 +503,18 @@ static int medir_circulo(const Imagem *im, float H, const int (*fora)[4], int nf
         float a = ax * ax + ay * ay, b = bx * bx + by * by, ux = (by * a - ay * b) / d, uy = (ax * b - bx * a) / d, r = hypotf(ux, uy); int c = 0;
         if (r < RAIO_BASE * .45f || r > RAIO_BASE * 2.6f) continue;
         ux += q[0][0]; uy += q[0][1];
+#ifdef __AVX2__
+        { // conta com folga, de oito em oito; se nem assim passa do melhor, a conta exata não precisa
+            float r0 = (r - .301f) * (r - .301f), r1 = (r + .301f) * (r + .301f); vi m = {0}; int k = 0, teto = 0;
+            for (; k < na; k += 8) {
+                vf X, Y; memcpy(&X, ax_ + k, 32); memcpy(&Y, ay_ + k, 32); X -= ux; Y -= uy; X = X * X + Y * Y; m -= (X > r0) & (X < r1);
+                if ((k & 120) == 120) { teto = 0; for (int i = 0; i < 8; i++) teto += m[i]; if (k + 8 < na && teto + na - k - 8 <= topo) break; } // nem se todos os que faltam contassem
+            }
+            if (k < na) continue;
+            teto = 0; for (int i = 0; i < 8; i++) teto += m[i];
+            if (teto <= topo) continue;
+        }
+#endif /* __AVX2__ */
         for (int i = 0; i < n; i += 1 + n / 1500) c += fabsf(hypotf(p[i][0] - ux, p[i][1] - uy) - r) < .3f;
         if (c > topo) { topo = c; melhor[0] = ux; melhor[1] = uy; melhor[2] = r; }
     }
@@ -371,9 +532,36 @@ static int medir_circulo(const Imagem *im, float H, const int (*fora)[4], int nf
 // ---------- explosivos que já estão no mapa ----------
 static int achar_explosivos(const Imagem *im, float H, float (*o)[2], int max) {
     float s = H / 1080, nota[MAX_EXP]; int n = 0, m = (int)(17 * s) + 1; if (max > MAX_EXP) max = MAX_EXP;
+#ifndef __AVX2__
     for (int y = m; y < im->h - m; y++) for (int x = m; x < im->w - m; x++) {
+#else /* __AVX2__ */
+    struct { uint8_t j, i, j2, i2; __m256i c; } par[13 * 13 + 1]; int np = 0, meio_ = 0, sb = 0, BB = 0, nt = 0; // os pontos do desenho, de dois em dois (só o azul)
+    for (int j = 0; j < 26; j++) for (int i = 0; i < 13; i++) if (icone_exp[j][i][3]) {
+        int c = icone_exp[j][i][0]; sb += c; BB += c * c; nt++;
+        if (!meio_) { par[np].j = par[np].j2 = (uint8_t)j; par[np].i = par[np].i2 = (uint8_t)i; par[np].c = _mm256_set1_epi32(c); } else { par[np].j2 = (uint8_t)j; par[np].i2 = (uint8_t)i; par[np].c = _mm256_or_si256(par[np].c, _mm256_set1_epi32(c << 16)); np++; }
+        meio_ = !meio_;
+    }
+    for (int y = m; y < im->h - m; y++) for (int x = m, pronto = 0; x < im->w - m; x++) {
+#endif /* __AVX2__ */
         if (x > im->w - .21f * H && y < .265f * H) break; // minimapa
         const uint8_t *p = im->px + (size_t)(int)(y - 7 * s) * im->passo + x * 4, *q = im->px + (size_t)(int)(y + 5 * s) * im->passo + (int)(x + 2 * s) * 4;
+#ifdef __AVX2__
+        if (x + 8 <= im->w - m && (y >= .265f * H || x + 8 <= im->w - .21f * H) && x >= pronto) {
+            vi P = v_ler(p), G = V_G(P), vale = (G >= 90) & (G >= V_B(P)) & (G + 25 >= V_R(P)) & (V_G(v_ler(q)) <= 95);
+            if (!v_bits(vale)) { x += 7; continue; }
+            vi A = {0}, AB = {0}, AA = {0}; const uint8_t *l[26]; int X[13];
+            for (int j = 0; j < 26; j++) l[j] = im->px + (size_t)(int)(y + (j - 16) * s + .5f) * im->passo;
+            for (int i = 0; i < 13; i++) X[i] = (int)(x + (i - 6) * s + .5f) * 4;
+            for (int i = 0; i < np + meio_; i++) {
+                __m256i u = _mm256_and_si256((__m256i)v_ler(l[par[i].j] + X[par[i].i]), _mm256_set1_epi32(255));
+                if (i < np) u = _mm256_or_si256(u, _mm256_slli_epi32(_mm256_and_si256((__m256i)v_ler(l[par[i].j2] + X[par[i].i2]), _mm256_set1_epi32(255)), 16));
+                A += (vi)_mm256_madd_epi16(u, _mm256_set1_epi16(1)); AB += (vi)_mm256_madd_epi16(u, par[i].c); AA += (vi)_mm256_madd_epi16(u, u);
+            }
+            vf a = v_f(A);
+            if (!v_bits(vale & (v_f(AB) - a * ((float)sb / nt) >= .59f * v_raiz((v_f(AA) - a * a / (float)nt) * (BB - (float)sb * sb / nt))))) { x += 7; continue; }
+            pronto = x + 8;
+        }
+#endif /* __AVX2__ */
         if (p[1] < 90 || p[1] < p[0] || p[1] + 25 < p[2] || q[1] > 95) continue; // torre esverdeada em cima, base escura embaixo
         float ab = 0, aa = 0, bb = 0;
         for (int k = 0; k < 3; k++) {
@@ -515,29 +703,31 @@ static int ler_detonador(const Imagem *im, float H) {
 
 // ---------- solver ----------
 // Regra do jogador: o filtro é por remnant. Recompensa igual ou acima dele obriga o remnant a entrar na rota, sejam quais forem as runas.
-// Entre as rotas que levam os obrigatórios, vence a que leva todos os altares; fora isso decide o juice, em que cada recompensa menor entra pelo que vale (25 por divine: 1 chaos, perto de 1 ponto).
+// Entre as rotas que levam os obrigatórios, vence a que leva todos os altares; fora isso decide o juice, em que cada recompensa menor entra pelo que vale (PONTOS_DIV por divine).
 static float loot(const Pedido *p, int i, int antes) { // antes = remnants já estourados
     uint8_t at[N_RUNAS] = {0}; float s = 1;
     for (int j = 0; j < p->nr; j++) if (antes >> j & 1) for (int k = 0; k < p->r[j].n; k++) if (p->r[j].ouro[k] && p->r[j].runa[k] >= 0) at[p->r[j].runa[k]] = 1;
     for (int k = 0; k < p->r[i].n; k++) if (p->r[i].runa[k] >= 0) at[p->r[i].runa[k]] = 1;
     for (int r = 0; r < N_RUNAS; r++) if (at[r]) s += p->peso[r];
     float v = p->r[i].valor;
-    return base_remanescente(p->r[i].n) * (s < .2f ? .2f : s) + (v > 0 && v < p->filtro ? 25 * v : 0); // abaixo do filtro a recompensa só ajuda
+    return base_remanescente(p->r[i].n) * (s < .2f ? .2f : s) + (v > 0 && v < p->filtro ? PONTOS_DIV(p->chaos_div) * v : 0); // abaixo do filtro a recompensa só ajuda
 }
-// Segunda opinião, para desempatar rotas de juice parecido: toda runa vale igual (menos banida) e cada altar conta pelas runas que tem.
+// Segunda opinião, para desempatar rotas de juice parecido: toda runa vale igual (menos as de peso negativo) e cada altar conta pelas runas que tem.
 #define QUASE .05f // até quanto de juice se troca por mais altares, runas e recompensas
 static float volume(const Pedido *p, int i, int antes) {
     uint8_t at[N_RUNAS] = {0}; int q = 0;
     for (int j = 0; j < p->nr; j++) if (j == i || antes >> j & 1) for (int k = 0; k < p->r[j].n; k++) if (p->r[j].runa[k] >= 0 && (j == i || p->r[j].ouro[k])) at[p->r[j].runa[k]] = 1;
     for (int r = 0; r < N_RUNAS; r++) q += at[r] && p->peso[r] >= 0;
-    return p->r[i].n * (1 + .25f * q) + (p->r[i].valor > 0 ? 25 * p->r[i].valor : 0);
+    return p->r[i].n * (1 + .25f * q) + (p->r[i].valor > 0 ? PONTOS_DIV(p->chaos_div) * p->r[i].valor : 0);
 }
-// Altares que valem por si: quando dá para levar todos, isso vem antes do juice. Com runa banida dourada não conta: aí só o juice decide.
-static int contam(const Pedido *p) {
-    int m = 0;
-    for (int i = 0; i < p->nr; i++) { int ban = 0; for (int k = 0; k < p->r[i].n; k++) ban |= p->r[i].ouro[k] && p->r[i].runa[k] >= 0 && p->peso[p->r[i].runa[k]] < 0; m |= !ban << i; }
-    return m;
+// Recompensa que conta para o filtro: trocar uma cara pela linha com nível 6 (até 25% menos) não tira o Vestígio dos obrigatórios.
+static float premio(const Pedido *p, int i) {
+    const Remanescente *r = &p->r[i]; float m = r->valor; int topo = 0;
+    for (int q = 0; q < p->nop[i]; q++) m = fmaxf(m, p->op[i][q].valor);
+    for (int k = 0; k < r->n; k++) topo |= r->runa[k] >= 0 && p->chaos[r->runa[k]] >= CHAOS_NIVEL[SEMPRE];
+    return topo && r->valor >= ACEITA * m - 1e-4f ? m : r->valor;
 }
+static int obrigatorio(const Pedido *p, int i) { return p->filtro > 0 && premio(p, i) >= p->filtro; }
 typedef struct { float x, y; } P2;
 #define RASPAO 1.16f // a explosão é medida com 5% de folga para menos; para "não pegar", 10% para mais
 enum { FINOS = 90, MAX_QUINA = 600, MAX_PT = MAX_REM * FINOS + MAX_CAND + 1, FOLGA_EXP = 3 };
@@ -547,9 +737,8 @@ typedef struct {
     float *G, *H; int16_t *pai; int *viz, *nviz; float *bloco[MAX_REM + 1][MAX_REM]; uint16_t (*lig[MAX_REM + 1][MAX_REM])[2]; // G = quina a quina; H = quina a ponto; bloco = custo ponto a ponto (explosivos e corda), feito quando precisa; lig = remnants que as ligações do trecho podem pegar, com a corda esticada ou dividida por igual
     int nc, cand[MAX_CAND], dono[MAX_CAND], pega[MAX_CAND]; uint8_t salto[MAX_CAND][MAX_CAND]; // busca grossa: poucos pontos por remnant
     float **val, **bloco_val; float (*ganho)[MAX_REM]; int ne; // val[mask] = as linhas dos pontos possíveis nele, cada uma com o juice + 1 por explosivos gastos, 0 = não chega. Só existem os masks alcançados: com 16 remnants a tabela inteira seria enorme. bloco_val = a memória de cada um, reaproveitada de uma busca para a outra
-    float *alto; uint8_t *gasto; int fila[MAX_REM], nf, sem_memoria; // alto = o maior de cada val[mask]; gasto[mask][ponto] = o mínimo de explosivos para chegar, SEM = não chega
+    float *alto; uint8_t *gasto; int fila[MAX_REM], nf, livre, sem_memoria; // alto = o maior de cada val[mask]; gasto[mask][ponto] = o mínimo de explosivos para chegar, SEM = não chega
     uint16_t rastro[MAX_REM + 1][MAX_REM][24]; int8_t nras[MAX_REM + 1][MAX_REM]; // o mínimo que as ligações de cada trecho estouram, lugar por lugar; nras: 0 = ainda não visto, -1 = variado demais para guardar
-    uint64_t ruim[64]; int nruim; // filas que já se viu que não cabem ponto a ponto: não depende das runas, então não se tenta de novo
 } Busca;
 enum { CABECA = (MAX_CAND + 3) / 4 }; // antes das linhas, em que posição está a de cada ponto (SEM = não existe)
 static float *linha(const Busca *b, int m, int c) { // os juices do ponto c no mask m, ou NULL
@@ -671,7 +860,7 @@ static int abertos(const Busca *b, int m, int *pode) {
     int falta = proximo_da_fila(b, m), n = 0, visto[MAX_CAND], serve[MAX_CAND], nv = 0;
     for (int k = 0; k < b->nc - 1; k++) {
         int novo = b->pega[k] & ~m, x = m | novo, v = 0, o = 0;
-        if (!(novo >> b->dono[k] & 1) || (falta >= 0 && !(novo >> falta & 1))) continue;
+        if (!(novo >> b->dono[k] & 1) || (falta >= 0 && !(novo >> falta & 1) && (novo & ~b->livre))) continue;
         if (b->raspa[b->cand[k]] & ~x) {
             while (v < nv && visto[v] != novo) v++;
             if (v == nv) {
@@ -706,7 +895,25 @@ static int passa(Busca *b, int a, int novo, int x) {
     }
     return 0;
 }
+// Há explosivos para passar pela fila em ordem, ignorando tudo o que estoura no caminho? Se nem assim, liberar Vestígio não ajuda.
+static int fila_alcanca(const Busca *b) {
+    int d[MAX_CAND], n[MAX_CAND];
+    for (int k = 0; k < b->nc; k++) d[k] = k == b->nc - 1 ? 0 : SEM;
+    for (int i = 0; i < b->nf; i++) {
+        int q = b->fila[i], achou = 0;
+        if (b->livre >> q & 1) continue; // este pode estourar fora da vez
+        for (int k = 0; k < b->nc; k++) {
+            n[k] = SEM;
+            if (k < b->nc - 1 && b->pega[k] >> q & 1) for (int a = 0; a < b->nc; a++) if (d[a] + b->salto[a][k] < n[k]) n[k] = d[a] + b->salto[a][k];
+            achou |= n[k] <= b->ne;
+        }
+        if (!achou) return 0;
+        memcpy(d, n, b->nc * sizeof *d);
+    }
+    return 1;
+}
 // A fila inteira cabe? Só conta o mínimo de explosivos, sem juice: é bem mais leve do que resolver.
+// Devolve 0 ou os remnants pegos quando ela coube: a máscara de menor número, então sem nenhum que dê para tirar.
 static int fila_cabe(Busca *b) {
     int M = 1 << b->p->nr, nc = b->nc, todos = 0; memset(b->gasto, SEM, (size_t)nc * M);
     for (int i = 0; i < b->nf; i++) todos |= 1 << b->fila[i];
@@ -714,14 +921,14 @@ static int fila_cabe(Busca *b) {
     for (int m = b->p->ja; m < M; m++) {
         const uint8_t *A = b->gasto + (size_t)m * nc; int pode[MAX_CAND], n = -1;
         for (int a = 0; a < nc; a++) if (A[a] <= b->ne) {
-            if ((m & todos) == todos) return 1;
+            if ((m & todos) == todos) return m;
             if (n < 0) n = abertos(b, m, pode);
             for (int i = 0; i < n; i++) { int k = pode[i], u = A[a] + b->salto[a][k]; uint8_t *B = &b->gasto[(size_t)(m | b->pega[k]) * nc + k]; if (u <= b->ne && u < *B && passa(b, a, b->pega[k] & ~m, m | b->pega[k])) *B = (uint8_t)u; }
         }
     }
     return 0;
 }
-__attribute__((optimize("O3"))) static void somar(const float *restrict A, float *restrict B, float g, int n) { // sem desvios, para o compilador fazer quatro de cada vez
+__attribute__((optimize("O3"))) static void somar(const float *restrict A, float *restrict B, float g, int n) { // sem desvios, para o compilador vetorizar
     for (int u = 0; u < n; u++) { float v = A[u] > 0 ? A[u] + g : 0; B[u] = v > B[u] ? v : B[u]; }
 }
 // Programação dinâmica: melhor juice para cada (remnants já pegos, onde parou, explosivos gastos). Devolve 0 se faltou memória.
@@ -858,29 +1065,37 @@ static int cmp_fim(const void *a, const void *b) { // da maior nota para a menor
 static int buscar_rota(Busca *b, const Pedido *p, Rota *saida, Rota *farta) {
     int ok = 0, limite = p->max_exp > MAX_EXP ? MAX_EXP : p->max_exp;
     memset(saida, 0, sizeof *saida); memset(farta, 0, sizeof *farta);
-    b->nf = 0;
+    b->nf = b->livre = 0;
     for (int m = 0; m < 1 << p->nr; m++) for (int i = 0; i < p->nr; i++) b->ganho[m][i] = m >> i & 1 ? 0 : loot(p, i, m);
     // Primeiro uma busca grossa com alguns explosivos a mais do que existem; depois cada boa ordem é refeita ponto a ponto, e vale a que couber.
     if (p->rush) { // as recompensas do filtro para cima, da mais cara para a mais barata; a que não couber fica de fora da fila
         int o[MAX_REM], n = 0;
-        for (int i = 0; i < p->nr; i++) if (p->r[i].valor >= p->filtro && p->filtro > 0 && !(p->ja >> i & 1)) o[n++] = i;
-        for (int i = 1; i < n; i++) for (int j = i; j > 0 && p->r[o[j]].valor > p->r[o[j - 1]].valor; j--) { int t = o[j]; o[j] = o[j - 1]; o[j - 1] = t; }
-        for (int i = 0; i < n; i++) { b->fila[b->nf++] = o[i]; if (!fila_cabe(b)) b->nf--; }
+        for (int i = 0; i < p->nr; i++) if (obrigatorio(p, i) && !(p->ja >> i & 1)) o[n++] = i;
+        for (int i = 1; i < n; i++) for (int j = i; j > 0 && premio(p, o[j]) > premio(p, o[j - 1]); j--) { int t = o[j]; o[j] = o[j - 1]; o[j - 1] = t; }
+        for (int i = 0; i < n; i++) {
+            b->fila[b->nf++] = o[i];
+            if (!fila_alcanca(b)) { b->nf--; continue; }
+            if (fila_cabe(b)) continue;
+            // Pode haver um Vestígio no meio do caminho, que estoura antes queira ou não: tenta com os de fora da fila liberados e
+            // fica só com os que o caminho achado usou.
+            int antes = b->livre, todos = 0; for (int k = 0; k < b->nf; k++) todos |= 1 << b->fila[k];
+            b->livre = antes | (((1 << p->nr) - 1) & ~todos);
+            int usou = fila_cabe(b);
+            b->livre = antes | (usou & ~todos & ~p->ja);
+            if (!usou) b->nf--;
+        }
     }
     enum { LOTE = 1 << 19 }; // os finais são milhões quando há muitos explosivos: olha os melhores e só busca mais se nenhum servir
     int M = 1 << p->nr; float *gar = malloc(M * sizeof(float)), *alto = b->alto;
     Fim *f = malloc(LOTE * sizeof *f); Rota *r = malloc(sizeof *r); uint32_t *ja = calloc(1 << 16, 4);
     if (!gar || !f || !r || !ja) b->sem_memoria = 1;
     else for (; !ok; b->nf--) {
-        int todos = 0, repetida = 0, valem = contam(p); float gmax = 0, jmax = 0, piso = 0; uint64_t chave = 0;
-        for (int i = 0; i < b->nf; i++) chave = chave << 4 | (uint64_t)b->fila[i];
-        for (int i = 0; i < b->nruim; i++) repetida |= b->nf && b->nf < MAX_REM && b->ruim[i] == (chave | (uint64_t)b->nf << 60);
-        if (repetida) continue;
+        int todos = 0, valem = (1 << p->nr) - 1; float gmax = 0, jmax = 0, piso = 0;
         if (!resolver(b)) break;
         memset(ja, 0, 4 << 16);
         for (int i = 0; i < b->nf; i++) todos |= 1 << b->fila[i];
         for (int m = 1; m < M; m++) {
-            gar[m] = 0; for (int i = 0; i < p->nr; i++) if (m >> i & 1 && p->r[i].valor >= p->filtro && p->filtro > 0) gar[m] += p->r[i].valor;
+            gar[m] = 0; for (int i = 0; i < p->nr; i++) if (m >> i & 1 && obrigatorio(p, i)) gar[m] += premio(p, i);
             if ((m & todos) != todos || m == p->ja) alto[m] = 0;
             if (alto[m] >= 1) { jmax = fmaxf(jmax, alto[m] - 1); gmax = fmaxf(gmax, gar[m]); }
         }
@@ -929,7 +1144,6 @@ static int buscar_rota(Busca *b, const Pedido *p, Rota *saida, Rota *farta) {
         if (nf < LOTE / 2 && piso_foi <= piso) break; // não sobrou nada que interesse
         }
         if (!b->nf) break;
-        if (!ok && b->nf < MAX_REM && b->nruim < 64) b->ruim[b->nruim++] = chave | (uint64_t)b->nf << 60;
     }
     free(ja); free(r); free(gar); free(f);
     return ok;
@@ -938,12 +1152,11 @@ static void usar(Pedido *p, int i, int k) {
     const Opcao *o = &p->op[i][k]; Remanescente *r = &p->r[i];
     p->usa[i] = k; r->n = o->n; r->valor = o->valor; memcpy(r->runa, o->runa, sizeof r->runa); memcpy(r->ouro, o->ouro, sizeof r->ouro);
 }
-static int obrigatorio(const Pedido *p, int i) { return p->filtro > 0 && p->r[i].valor >= p->filtro; }
 static void pontuar(const Pedido *p, const Rota *r, float *gar, float *soma) { // a rota com as linhas atuais: cada um herda só do que estourou antes
     int vis = p->ja; *gar = *soma = 0;
     for (int o = 1; o <= r->nrem; o++) {
         int g = 0;
-        for (int i = 0; i < p->nr; i++) if (r->ordem[i] == o) { g |= 1 << i; *soma += loot(p, i, vis); if (obrigatorio(p, i)) *gar += p->r[i].valor; }
+        for (int i = 0; i < p->nr; i++) if (r->ordem[i] == o) { g |= 1 << i; *soma += loot(p, i, vis); if (obrigatorio(p, i)) *gar += premio(p, i); }
         vis |= g;
     }
 }
@@ -952,29 +1165,43 @@ static float volume_da(const Pedido *p, const Rota *r) {
     for (int o = 1; o <= r->nrem; o++) { int g = 0; for (int i = 0; i < p->nr; i++) if (r->ordem[i] == o) { g |= 1 << i; s += volume(p, i, vis); } vis |= g; }
     return s;
 }
-static int melhor_que(float g, float s, float G, float S) { return g > G + 1e-4f || (g > G - 1e-4f && s > S + .01f); }
 static float promessa(const Pedido *p, int i, int antes) { // quanto a linha promete a quem ainda não tem lugar na rota: o loot dela e o que propaga
     float s = loot(p, i, antes); for (int k = 0; k < p->r[i].n; k++) if (p->r[i].ouro[k] && p->r[i].runa[k] >= 0) s += 20 * p->peso[p->r[i].runa[k]];
     return s + (obrigatorio(p, i) ? 1e4f * (1 + p->r[i].valor) : 0);
 }
-static void melhores_linhas(Pedido *p, const Rota *r, float *g, float *s) { // a melhor linha de cada remnant destravado, para esta ordem
-    int vis = p->ja; float g2, s2;
-    pontuar(p, r, g, s);
-    for (int i = 0; i < p->nr; i++) if (r->ordem[i]) vis |= 1 << i;
+static float depois_na_rota(const Pedido *p, const Rota *r, int i) { // runas dos que estouram depois dele
+    float s = 0;
+    for (int j = 0; j < p->nr; j++) if (r->ordem[j] > r->ordem[i]) s += base_remanescente(p->r[j].n);
+    return s;
+}
+static int linha_c(const Pedido *p, int i, int antes, float depois) { // a mesma conta do painel
+    uint8_t at[N_RUNAS] = {0}; Cota q[MAX_LINHAS]; float nota[MAX_LINHAS];
+    for (int j = 0; j < p->nr; j++) if (antes >> j & 1) for (int k = 0; k < p->r[j].n; k++) if (p->r[j].ouro[k] && p->r[j].runa[k] >= 0) at[p->r[j].runa[k]] = 1;
+    for (int l = 0; l < p->nop[i]; l++) {
+        const Opcao *o = &p->op[i][l];
+        q[l].valor = o->valor * p->chaos_div;
+        q[l].vant = vantagem(p->chaos, o->n, o->runa, o->ouro, at, base_remanescente(o->n), depois, &q[l].topo);
+        q[l].desempate = 0; for (int k = 0; k < o->n; k++) if (o->runa[k] >= 0 && !at[o->runa[k]]) q[l].desempate += p->peso[o->runa[k]];
+    }
+    int m = escolher_cota(p->nop[i], q, p->filtro * p->chaos_div, p->era[i], nota);
+    return m < 0 ? p->usa[i] : m;
+}
+static void melhores_linhas(Pedido *p, const Rota *r, float *g, float *s) { // a linha de cada remnant destravado, para esta ordem
     for (int mudou = 1, z = 0; mudou && z < 6; z++) {
-        mudou = 0;
-        for (int i = 0; i < p->nr; i++) {
-            if (p->nop[i] < 2 || p->ja >> i & 1) continue;
-            int k = p->usa[i]; float m = r->ordem[i] ? 0 : promessa(p, i, vis);
-            for (int q = 0; q < p->nop[i]; q++) {
-                usar(p, i, q);
-                if (!r->ordem[i]) { float w = promessa(p, i, vis); if (w > m + .01f) { m = w; k = q; mudou = 1; } continue; }
-                pontuar(p, r, &g2, &s2);
-                if (melhor_que(g2, s2, *g, *s)) { *g = g2; *s = s2; k = q; mudou = 1; }
+        int vis = p->ja; mudou = 0;
+        for (int o = 1; o <= r->nrem + 1; o++) { // nrem + 1 = os que ficaram fora da rota
+            int grupo = 0;
+            for (int i = 0; i < p->nr; i++) {
+                if (r->ordem[i] != (o > r->nrem ? 0 : o)) continue;
+                grupo |= 1 << i;
+                if (p->nop[i] < 2 || p->ja >> i & 1) continue;
+                int k = linha_c(p, i, vis, o <= r->nrem ? depois_na_rota(p, r, i) : p->r[i].n >= 7 ? 0 : RUNAS_DEPOIS);
+                if (k != p->usa[i]) { usar(p, i, k); mudou = 1; }
             }
-            usar(p, i, k);
+            vis |= grupo;
         }
     }
+    pontuar(p, r, g, s);
 }
 // Escolhe também a linha de cada remnant destravado: rota, linhas para aquela ordem, rota de novo... até nada mudar. Cada começo pode
 // parar numa solução diferente, então são três: o que está gravado, a recompensa mais cara e as melhores runas. No fim, entre as que
@@ -1005,11 +1232,11 @@ static int calcular_rota(Pedido *p, const Chao *c, Rota *saida) { // -1 = faltou
                 int *antes = feito[nf++]; memcpy(antes, p->usa, p->nr * sizeof(int));
                 Achada *t = &a[na];
                 if (!buscar_rota(b, p, &t[0].r, &t[1].r)) break;
-                t[2].r = t[0].r;
-                for (int q = 0; q < 3; q++) { // 0 = como estava; 1 = a farta e 2 = a de maior juice, já com as linhas novas, que valem mesmo que a próxima busca não melhore
+                for (int q = 0; q < 2; q++) { // 0 = como estava; 1 = a farta; cada uma com as linhas que a ordem dela pede
                     for (int i = 0; i < p->nr; i++) if (p->nop[i]) usar(p, i, antes[i]);
-                    if (q) melhores_linhas(p, &t[q].r, &t[q].g, &t[q].s); else pontuar(p, &t[q].r, &t[q].g, &t[q].s);
-                    t[q].v = volume_da(p, &t[q].r); t[q].n = 0; for (int i = 0, m = contam(p); i < p->nr; i++) t[q].n += !t[q].r.ordem[i] && !(p->ja >> i & 1) && m >> i & 1; t[q].n = !t[q].n; memcpy(t[q].usa, p->usa, sizeof t[q].usa); na++;
+                    melhores_linhas(p, &t[q].r, &t[q].g, &t[q].s);
+                    t[q].v = volume_da(p, &t[q].r); t[q].n = 1; for (int i = 0; i < p->nr; i++) if (!t[q].r.ordem[i] && !(p->ja >> i & 1)) t[q].n = 0;
+                    memcpy(t[q].usa, p->usa, sizeof t[q].usa); na++;
                 }
             }
         }
@@ -1021,10 +1248,6 @@ static int calcular_rota(Pedido *p, const Chao *c, Rota *saida) { // -1 = faltou
         if (e >= 0) {
             *saida = a[e].r; S = a[e].s;
             for (int i = 0; i < p->nr; i++) if (p->nop[i]) usar(p, i, a[e].usa[i]);
-            for (int i = 0; i < p->nr; i++) if (p->nop[i] > 1 && p->era[i] >= 0 && p->usa[i] != p->era[i]) { // não pede troca por ninharia
-                float g, s; usar(p, i, p->era[i]); pontuar(p, saida, &g, &s);
-                if (g < G - 1e-4f || s < S - NINHARIA) usar(p, i, a[e].usa[i]); else S = s;
-            }
             saida->garantido = G; saida->juice = S;
         }
     }

@@ -1,5 +1,5 @@
 // Preços das recompensas (poe2scout). A recompensa de cada linha é decidida pelas runas dela, então não é preciso ler texto.
-// Duas chamadas, em outra thread: ao abrir o programa, se os preços guardados tiverem 4 horas ou mais; ou pelo botão, no refúgio.
+// Duas chamadas, em outra thread: com o programa aberto, sozinho a cada 5 minutos e pelo botão; os dois só no refúgio, na cidade ou com o jogo fechado.
 #include <winhttp.h>
 #include <time.h>
 #include "receitas.h"
@@ -11,7 +11,7 @@
 enum { VALIDADE = 4 * 3600, ESPERA = 300, M_PRECOS = WM_APP + 1 };
 typedef struct { float ex[N_RECEITAS], divine, chaos, liquid; long long quando; } Precos; // em Exalted; 0 = sem preço
 static Precos precos; static char arq_precos[MAX_PATH], liga[64]; static HWND avisar;
-static volatile LONG baixando; static int falhou;
+static volatile LONG baixando; static int falhou; static long long tentou; // última busca, com ou sem sucesso
 
 enum { DIVINE, EXALTED, CHAOS, N_MOEDAS };
 static const wchar_t *nome_moeda[N_MOEDAS] = {L"div", L"ex", L"chaos"};
@@ -140,7 +140,7 @@ static char *buscar(const wchar_t *caminho) { // GET https://api.poe2scout.com<c
     b[n] = 0;
     return b;
 }
-static DWORD WINAPI tarefa_precos(void *u) {
+static DWORD WINAPI tarefa_precos(void *u) { ONDE(810);
     (void)u;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     wchar_t cam[256] = L"/poe2/Leagues/"; size_t n = wcslen(cam);
@@ -158,8 +158,9 @@ static DWORD WINAPI tarefa_precos(void *u) {
             fprintf(f, "%lld\t%g\t%g\t%s\n", p->quando, p->divine, p->chaos, liga);
             for (int i = 0; i < N_RECEITAS; i++) if (p->ex[i] > 0) fprintf(f, "%s\t%g\n", receita[i].nome, p->ex[i]);
             if (p->liquid > 0) fprintf(f, "Liquid Verisium\t%g\n", p->liquid);
-            fclose(f);
-            MoveFileExA(novo, arq_precos, MOVEFILE_REPLACE_EXISTING); // nunca deixa um arquivo pela metade
+            int ok = !ferror(f); if (fclose(f)) ok = 0;
+            if (ok) MoveFileExA(novo, arq_precos, MOVEFILE_REPLACE_EXISTING); // nunca deixa um arquivo pela metade
+            else DeleteFileA(novo);
         }
     } else { free(p); p = NULL; }
     free(j);
@@ -168,11 +169,11 @@ static DWORD WINAPI tarefa_precos(void *u) {
 }
 static void baixar_precos(HWND h) {
     if (InterlockedExchange(&baixando, 1)) return;
-    avisar = h;
+    avisar = h; tentou = time(NULL);
     HANDLE t = CreateThread(NULL, 0, tarefa_precos, NULL, 0, NULL);
     if (t) CloseHandle(t); else baixando = 0;
 }
-static void carregar_precos(void) { // o que ficou guardado da última vez
+static void carregar_precos(void) { ONDE(720); // o que ficou guardado da última vez
     char l[160], dono[64] = ""; float ex;
     FILE *f = fopen(arq_precos, "r");
     if (!f) return;
@@ -189,3 +190,5 @@ static void carregar_precos(void) { // o que ficou guardado da última vez
     if (p.divine > 0) precos = p;
 }
 static int precos_velhos(void) { long long d = time(NULL) - precos.quando; return d < 0 || d >= VALIDADE; }
+// Hora de buscar sozinho: 5 minutos desde os preços guardados e desde a última tentativa (sem internet não insiste).
+static int precos_na_hora(void) { long long agora = time(NULL), d = agora - precos.quando; return !baixando && agora - tentou >= ESPERA && (d < 0 || d >= ESPERA); }

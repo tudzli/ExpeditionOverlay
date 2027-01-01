@@ -137,13 +137,17 @@ On every start, and when you click **Check for updates**, the program asks GitHu
 **On your computer**
 - **The game window's picture**, only while the game is the active window. On processors with AVX2 the program takes it with Windows screen duplication (DXGI), which hands it a picture of the whole monitor the game is on; it reads what is inside the game window, plus a few scattered points to tell whether the picture is black. On other processors, or if that is not available, it copies the game window area the usual Windows way. The picture is processed in memory and is never sent anywhere. The only part saved to disk is the small crop of an unrecognised Atlas rumour line (folder `rumores` in the data folder).
 - **The game's `logs\Client.txt`** (read only), to know which area you are in. To find it, the program asks Windows where the game's exe is located.
+- **The Windows Defender event log** (read only), at start: only detections of this app's exe from the last 30 days, to write the alert name, time and action in the error log. No paths are saved.
 - It **does not** read or change the game's memory, and **does not** send keys or clicks to the game.
 
 **On the internet** (HTTPS only)
-- `api.poe2scout.com`: prices. Only the league name is part of the request. Prices older than 4 hours are refreshed at start; the manual **Refresh prices** button works in a hideout or town, or with the game closed. The request identifies itself as `ExpeditionOverlay` with a link to this repository.
+- `api.poe2scout.com`: prices. Only the league name is part of the request. While the program is open, prices are refreshed every 5 minutes, only in a hideout or town, or with the game closed (about 6 MB of data per refresh, before compression). The manual **Refresh prices** button follows the same rule. The request identifies itself as `ExpeditionOverlay` with a link to this repository.
 - `api.github.com` and `github.com` (including GitHub's download servers): update check and download.
 
 As with any web request, those services can see your IP address.
+
+## Reporting a problem
+The program keeps a short error log, `error-log.txt`, in the data folder (`%LOCALAPPDATA%\ExpeditionOverlay`), with the last 10 sessions: version, Windows version, screen size and error codes, including crashes and sessions that ended without closing. **It stays on your PC; nothing is sent.** To report a problem, click **Options > Program > Copy error report** and paste it into your message. If the program closes by itself, open it again first, then copy the report.
 
 ## How the calculation works
 

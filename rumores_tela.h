@@ -9,12 +9,10 @@ static HDC ru_dc; static HBITMAP ru_bmp, ru_nada; static uint8_t *ru_px; static 
 static Rumores ru_visto; static Rumor ru_itens[RU_LISTA]; static int ru_n;
 static float ru_s = 1;
 
-static void ru_arquivo(char *nome, const char *fim) { strcpy(nome, fim); } // sem caminho: cai na pasta de dados, como as opções
 static void ru_carregar_lista(void) { // relida toda vez que a janelinha aparece: a edição vale sem reabrir
-    static char t[8192]; char nome[MAX_PATH];
+    static char t[8192]; const char *nome = "rumores.txt"; // sem caminho: cai na pasta de dados, como as opções
     ru_n = 0; ru_lista(RU_PADRAO, ru_itens, &ru_n);
     memset(ru_era, 0, sizeof ru_era); // a lista pode ter mudado: ler de novo
-    ru_arquivo(nome, "rumores.txt");
     FILE *f = fopen(nome, "rb");
     if (f) { t[fread(t, 1, sizeof t - 1, f)] = 0; ru_lista(t, ru_itens, &ru_n); }
     else if ((f = fopen(nome, "wb"))) fputs(RU_PADRAO, f);
@@ -43,11 +41,11 @@ static int ru_foto(int x, int y, int w, int h, int larg, int alt) { // parte da 
 }
 // O recorte já guardado é desta mesma frase? Passa pela mesma extração da tela, então um pixel de diferença não engana.
 static int ru_mesmo(const char *nome, const uint8_t *tela) {
-    static uint8_t b[840 * 120 * 4]; static float outra[RU_W * RU_H]; // recorte de até 3 x 1080p
+    static uint8_t b[1120 * 160 * 4]; static float outra[RU_W * RU_H]; // recorte de até 4 x 1080p
     BITMAPFILEHEADER cab; BITMAPINFOHEADER inf; RumorLinha l;
     FILE *f = fopen(nome, "rb");
     if (!f) return 0;
-    int ok = fread(&cab, sizeof cab, 1, f) == 1 && fread(&inf, sizeof inf, 1, f) == 1 && inf.biBitCount == 32 && inf.biWidth >= 100 && inf.biWidth <= 840 && inf.biHeight <= -20 && inf.biHeight >= -120;
+    int ok = fread(&cab, sizeof cab, 1, f) == 1 && fread(&inf, sizeof inf, 1, f) == 1 && inf.biBitCount == 32 && inf.biWidth >= 100 && inf.biWidth <= 1120 && inf.biHeight <= -20 && inf.biHeight >= -160;
     ok = ok && fread(b, (size_t)inf.biWidth * -inf.biHeight * 4, 1, f) == 1;
     fclose(f);
     if (!ok) return 0;
@@ -62,17 +60,16 @@ static void ru_guardar(int i) {
     for (int k = 0; k < RU_W * RU_H; k++) antes[i][k] = agora[k] = (uint8_t)ru_telas[i][k];
     if (!estavel || ru_ncc(ru_telas[i], feito[i], RU_W * RU_H) > .9f) return;
     memcpy(feito[i], agora, sizeof agora);
-    char pasta[MAX_PATH], nome[MAX_PATH + 32];
-    ru_arquivo(pasta, "rumores");
-    CreateDirectoryA(pasta, NULL);
+    char nome[MAX_PATH + 32];
+    CreateDirectoryA("rumores", NULL); // sem caminho: cai na pasta de dados
     int livre = 0;
     for (int num = 1; num <= MAX_REC; num++) {
-        snprintf(nome, sizeof nome, "%s\\desconhecido-%02d.bmp", pasta, num);
+        snprintf(nome, sizeof nome, "rumores\\desconhecido-%02d.bmp", num);
         if (GetFileAttributesA(nome) == INVALID_FILE_ATTRIBUTES) { if (!livre) livre = num; }
         else if (ru_mesmo(nome, agora)) return;
     }
     if (!livre) return;
-    snprintf(nome, sizeof nome, "%s\\desconhecido-%02d.bmp", pasta, livre);
+    snprintf(nome, sizeof nome, "rumores\\desconhecido-%02d.bmp", livre);
     int x = ru_visto.cx - (int)(140 * ru_s), y = ru_visto.l[i].y - (int)(20 * ru_s), w = (int)(280 * ru_s), h = (int)(40 * ru_s);
     if (x < 0 || y < 0 || x + w > ru_w || y + h > ru_h) return;
     BITMAPFILEHEADER cab = {0x4D42, (DWORD)(54 + w * h * 4), 0, 0, 54};
@@ -102,7 +99,7 @@ static void ru_esconder(void) {
     ShowWindow(janela_rumor, SW_HIDE);
 }
 enum { RU_LARG = 330 };
-static void ru_desenhar(HWND h) {
+static void ru_desenhar(HWND h) { ONDE(640);
     PAINTSTRUCT ps; RECT t; GetClientRect(h, &t);
     HDC dc = BeginPaint(h, &ps);
     bloco(dc, t, L"", CHAVE, 0, 0);
@@ -136,7 +133,7 @@ static void ru_mostrar(void) {
     InvalidateRect(janela_rumor, NULL, FALSE);
 }
 // Uma olhada. Devolve em quantos ms olhar de novo.
-static UINT olhar_rumores(void) {
+static UINT olhar_rumores(void) { ONDE(340);
     RECT c; GetClientRect(jogo, &c);
     if (c.bottom < 600) { ru_esconder(); return RU_PROCURA; }
     if (!ru_visto.ok && !ru_hora_de_procurar()) return RU_PASSO;

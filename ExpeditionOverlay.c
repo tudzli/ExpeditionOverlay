@@ -1,6 +1,6 @@
 // Overlay de runas para Expedition (Path of Exile 2).
 // Só tira foto da janela do jogo e lê a linha de área do logs\Client.txt.
-// Não lê a memória do jogo e não olha nem envia teclas ou cliques. Internet: só os preços (precos.h).
+// Não lê a memória do jogo e não olha nem envia teclas ou cliques. Internet: preços (precos.h) e atualizações no GitHub (atualizar.h).
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -12,6 +12,7 @@
 #include <stdio.h>
 static int ingles; // idioma dos textos; os nomes de runas e recompensas ficam como no jogo em inglês, que é o que o programa lê
 #define T(pt, en) (ingles ? en : pt)
+#include "blocos.h"
 #include "nucleo.h"
 #include "mini.h"
 #include "precos.h"
@@ -27,16 +28,22 @@ static int ingles; // idioma dos textos; os nomes de runas e recompensas ficam c
 #define LARANJA RGB(255, 150, 60)
 #define CHAVE   RGB(255, 0, 255) // cor transparente da janela de avisos
 
-static const COLORREF cor[N_CATEGORIAS] = {RGB(240, 190, 60), RGB(178, 138, 255), RGB(105, 175, 255), RGB(150, 150, 155), RGB(235, 85, 85)};
+static const COLORREF cor[N_CATEGORIAS] = {RGB(240, 190, 60), RGB(178, 138, 255), RGB(120, 215, 180), RGB(105, 175, 255), RGB(150, 150, 155), RGB(235, 85, 85)};
 static COLORREF natural(int r) { // a cor da runa no jogo, seja qual for a lista dela
     static const char *roxas = " Power Death Bond Soul Oath Time Life ";
     char n[24]; snprintf(n, sizeof n, " %s ", nome_runa[r]);
     return !strcmp(nome_runa[r], "Opulent") ? RGB(240, 190, 60) : !strcmp(nome_runa[r], "Wisdom") ? RGB(205, 205, 228) : strstr(roxas, n) ? RGB(178, 138, 255) : RGB(105, 175, 255);
 }
-static const wchar_t *titulo[2][N_CATEGORIAS] = {{L"Sempre", L"Boas", L"Normais", L"Indesejadas", L"Banidas"}, {L"Always", L"Good", L"Normal", L"Unwanted", L"Banned"}};
-static const char *chave[N_CATEGORIAS] = {"Sempre", "Boas", "Normais", "Indesejadas", "Banidas"};
+static const wchar_t *titulo[2][N_CATEGORIAS] = {{L"6 Excelente", L"5 Ótima", L"4 Boa", L"3 Comum", L"2 Fraca", L"1 Ruim"}, {L"6 Excellent", L"5 Great", L"4 Good", L"3 Common", L"2 Weak", L"1 Bad"}};
+static const char *chave[N_CATEGORIAS] = {"Nivel6", "Nivel5", "Nivel4", "Nivel3", "Nivel2", "Nivel1"};
 static const char *padrao[N_CATEGORIAS] = {
-    "Opulent", "Power,Death,Bond,Soul,Oath,Time,Rebirth", // tiers S e A do guia; abaixo, a Wisdom (B) abre as normais
+    "Opulent", "Power,Death,Oath", "Bond,Time,Soul,Rebirth",
+    "Wisdom,Fire,Cold,Lightning,Moon,Sky,Earth,Tidal,Momentum,Rage,Stone,Life", // a Wisdom abre: é a que o reroll ainda aceita
+    "Ward,Arcane,Electrocuting,Vision,Tempest,Celestial,Volcanic,Bloodletting", "Toxic,Adaptive,Prismatic,Protective,Cyclonic"};
+// As listas da 1.1.0, só para migrar o ini antigo.
+static const char *chave_antiga[5] = {"Sempre", "Boas", "Normais", "Indesejadas", "Banidas"};
+static const char *padrao_antigo[5] = {
+    "Opulent", "Power,Death,Bond,Soul,Oath,Time,Rebirth",
     "Wisdom,Fire,Cold,Lightning,Moon,Sky,Earth,Tidal,Momentum,Rage,Ward,Life,Stone,Arcane",
     "Electrocuting,Vision,Tempest,Celestial,Volcanic,Bloodletting", "Toxic,Adaptive,Prismatic,Protective,Cyclonic"};
 
@@ -60,7 +67,7 @@ static float dir_rel, topo_rel; // lugar da janela, em alturas do jogo
 static char ini[MAX_PATH];
 enum { MAX_MAPA = 32 };
 static HWND etiqueta[MAX_MAPA]; static int com_icone; static HDC mini_dc; static int usar_mapa = 1, ritmo_mapa = 100, ligado_mapa;
-static int base_alta; static int no_refugio; static float vale[MAX_LINHAS]; static int vale_est[MAX_LINHAS]; // recompensa de cada linha do painel, em divines
+static int no_refugio; static float vale[MAX_LINHAS]; static int vale_est[MAX_LINHAS]; // recompensa de cada linha do painel, em divines
 enum { ROTA_OPTIMAL = 1, ROTA_RUSH };
 static int modo_rota = ROTA_OPTIMAL, max_exp = 15, alc_pct = 100, area_pct = 100; // 100% = RAIO_BASE e CORDA_BASE
 // A rota só existe depois do botão: nada é procurado, calculado nem seguido antes dele.
@@ -101,6 +108,7 @@ static int px(float v) { return (int)(v * esc + .5f); }
 static wchar_t pasta_exe[MAX_PATH], pasta_dados[MAX_PATH]; // pasta_exe com a barra no fim
 static int sem_dados; // não deu para criar ou gravar
 static void juntar_nome(wchar_t *d, const wchar_t *a, const wchar_t *b) { _snwprintf(d, MAX_PATH - 1, L"%ls%ls", a, b); d[MAX_PATH - 1] = 0; }
+static void reg_erro(int codigo, const char *texto); static void reg_fechar(void), reg_reabrir(void); static int reg_copiar(HWND h); // registro.h
 static int existe(const wchar_t *a) { return GetFileAttributesW(a) != INVALID_FILE_ATTRIBUTES; }
 static int usar_pasta(const wchar_t *p) { // cria, entra e confere se dá para gravar
     CreateDirectoryW(p, NULL);
@@ -142,7 +150,7 @@ static int migrar_pasta(void) {
     if (opcoes && resto) WritePrivateProfileStringA("regras", "migrado", "1", ini); // senão tenta de novo na próxima
     return opcoes;
 }
-static void preparar_pasta(void) {
+static void preparar_pasta(void) { ONDE(120);
     GetModuleFileNameW(NULL, pasta_exe, MAX_PATH - 40);
     wchar_t *b = wcsrchr(pasta_exe, L'\\'); if (b) b[1] = 0;
     wchar_t base[MAX_PATH]; DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH - 60);
@@ -165,15 +173,15 @@ static void aplicar_listas(void) {
     for (int c = 0; c < N_CATEGORIAS; c++)
         for (int i = 0; i < tam[c]; i++) { regras.categoria[lista[c][i]] = c; regras.ordem[lista[c][i]] = i; }
 }
-static void aplicar_filtro(void) { regras.div_min = .999f * filtro * taxa(moeda) / taxa(DIVINE); } // .999: 1 divine bruta passa num filtro de 1 divine em qualquer moeda
-static void salvar(void) {
+static void aplicar_filtro(void) { regras.chaos_div = taxa(DIVINE) / taxa(CHAOS); regras.div_min = .999f * filtro * taxa(moeda) / taxa(DIVINE); } // .999: 1 divine bruta passa num filtro de 1 divine em qualquer moeda
+static void salvar(void) { ONDE(140);
     char t[1024];
     for (int c = 0; c < N_CATEGORIAS; c++) {
         t[0] = 0;
         for (int i = 0; i < tam[c]; i++) { if (i) strcat(t, ","); strcat(t, nome_runa[lista[c][i]]); }
         WritePrivateProfileStringA("runas", chave[c], t, ini);
     }
-    snprintf(t, sizeof t, "%d", usar_mapa); WritePrivateProfileStringA("regras", "mapa", t, ini);
+    snprintf(t, sizeof t, "%d", usar_mapa); if (!WritePrivateProfileStringA("regras", "mapa", t, ini)) reg_erro(40, "settings could not be saved");
     snprintf(t, sizeof t, "%d", modo_rota); WritePrivateProfileStringA("rota", "modo", t, ini);
     snprintf(t, sizeof t, "%d", max_exp); WritePrivateProfileStringA("rota", "explosivos", t, ini);
     snprintf(t, sizeof t, "%d", alc_pct); WritePrivateProfileStringA("rota", "alcance", t, ini);
@@ -202,19 +210,48 @@ static void migrar_idioma(void) {
     if (GetPrivateProfileIntA("regras", "idioma_v", 0, ini)) return;
     if (WritePrivateProfileStringA("regras", "idioma", "en", ini)) WritePrivateProfileStringA("regras", "idioma_v", "1", ini);
 }
+static void carregar_listas(int do_ini);
+static void por_na_lista(char *t, int c, int *posta) {
+    for (char *p = strtok(t, ", "); p; p = strtok(NULL, ", "))
+        for (int r = 0; r < N_RUNAS; r++)
+            if (!posta[r] && !_stricmp(p, nome_runa[r])) { posta[r] = 1; lista[c][tam[c]++] = r; }
+}
+// Ini da 1.1.0 (cinco listas): runa que você não mudou de lista vai para o nível novo de fábrica; a que você mudou segue a sua escolha.
+static int migrar_listas(void) {
+    char t[1024]; int posta[N_RUNAS] = {0}, ordem[N_RUNAS], antiga[N_RUNAS], fabrica[N_RUNAS], novo[N_RUNAS], n = 0, tem = 0;
+    for (int c = 0; c < N_CATEGORIAS; c++) { GetPrivateProfileStringA("runas", chave[c], "", t, sizeof t, ini); if (*t) return 0; }
+    for (int c = 0; c < 5; c++) {
+        GetPrivateProfileStringA("runas", chave_antiga[c], "\x01", t, sizeof t, ini);
+        if (*t == 1) strcpy(t, padrao_antigo[c]); else tem = 1;
+        for (char *p = strtok(t, ", "); p; p = strtok(NULL, ", "))
+            for (int r = 0; r < N_RUNAS; r++) if (!posta[r] && !_stricmp(p, nome_runa[r])) { posta[r] = 1; antiga[r] = c; ordem[n++] = r; }
+    }
+    if (!tem) return 0;
+    for (int r = 0; r < N_RUNAS; r++) if (!posta[r]) { antiga[r] = 2; ordem[n++] = r; }
+    carregar_listas(0);
+    for (int c = 0; c < N_CATEGORIAS; c++) for (int i = 0; i < tam[c]; i++) novo[lista[c][i]] = c;
+    for (int c = 0; c < 5; c++) {
+        char u[1024]; strcpy(u, padrao_antigo[c]);
+        for (char *p = strtok(u, ", "); p; p = strtok(NULL, ", ")) for (int r = 0; r < N_RUNAS; r++) if (!_stricmp(p, nome_runa[r])) fabrica[r] = c;
+    }
+    for (int r = 0; r < N_RUNAS; r++) if (antiga[r] != fabrica[r])
+        novo[r] = antiga[r] == 0 ? SEMPRE : antiga[r] == 1 ? (novo[r] == OTIMA ? OTIMA : BOA) : antiga[r] == 2 ? NORMAL : antiga[r] == 3 ? INDESEJADA : BANIDA;
+    memset(tam, 0, sizeof tam);
+    for (int i = 0; i < n; i++) lista[novo[ordem[i]]][tam[novo[ordem[i]]]++] = ordem[i]; // a sua ordem continua
+    return 1;
+}
 static void carregar_listas(int do_ini) { // do_ini = 0: as listas de fábrica
     int posta[N_RUNAS] = {0};
     char t[1024];
+    if (do_ini && migrar_listas()) return;
     memset(tam, 0, sizeof tam);
     for (int c = 0; c < N_CATEGORIAS; c++) {
         if (do_ini) GetPrivateProfileStringA("runas", chave[c], padrao[c], t, sizeof t, ini); else strcpy(t, padrao[c]);
-        for (char *p = strtok(t, ", "); p; p = strtok(NULL, ", "))
-            for (int r = 0; r < N_RUNAS; r++)
-                if (!posta[r] && !_stricmp(p, nome_runa[r])) { posta[r] = 1; lista[c][tam[c]++] = r; }
+        por_na_lista(t, c, posta);
     }
     for (int r = 0; r < N_RUNAS; r++) if (!posta[r]) lista[NORMAL][tam[NORMAL]++] = r;
 }
-static void carregar(void) {
+static void carregar(void) { ONDE(130);
     char t[1024];
     carregar_listas(1);
     painel_pct = GetPrivateProfileIntA("janela", "escala", 100, ini); if (painel_pct < 90 || painel_pct > 150) painel_pct = 100;
@@ -263,7 +300,7 @@ static void mover(int r, int para, int pos) {
 static void propagando(uint8_t *p, int menos) { // menos = remnant do painel aberto: a escolha dele ainda pode mudar
     memset(p, 0, N_RUNAS);
     for (int i = 0; i < n_escolhas; i++)
-        for (int k = 0; i != menos && k < escolha[i].n; k++) if (escolha[i].ouro[k] && !escolha[i].tirada[k]) p[escolha[i].runa[k]] = 1;
+        for (int k = 0; i != menos && k < escolha[i].n; k++) if (escolha[i].ouro[k] && !escolha[i].tirada[k] && escolha[i].runa[k] >= 0) p[escolha[i].runa[k]] = 1;
 }
 static int mesma(const Escolha *e, int n, const int *runa) { return !e->manual && e->n == n && !memcmp(e->runa, runa, n * sizeof(int)); }
 static int achar(int n, const int *runa) { for (int i = 0; i < n_escolhas; i++) if (mesma(&escolha[i], n, runa)) return i; return -1; }
@@ -293,7 +330,7 @@ static int anotar(int n, const int *runa, const int *ouro, int no_lugar_de) {
         for (int q = 0; q < a->n; q++) if (a->l[q].n == n && !memcmp(a->l[q].runa, runa, n * sizeof(int))) { lista = *a; break; }
     }
     if (i >= 0) {
-        for (int k = 0; k < n; k++) escolha[i].ouro[k] = ouro[k];
+        for (int k = 0; k < n; k++) if (escolha[i].ouro[k] != ouro[k]) { escolha[i].ouro[k] = ouro[k]; mudancas++; }
         if (no_lugar_de >= 0 && no_lugar_de != i) { apagar(no_lugar_de); i = achar(n, runa); }
         return i;
     }
@@ -307,7 +344,7 @@ static int anotar(int n, const int *runa, const int *ouro, int no_lugar_de) {
 static void alternar(int r) { // correção à mão
     uint8_t p[N_RUNAS];
     propagando(p, -1);
-    int voltou = 0;
+    int voltou = 0; mudancas++;
     for (int i = n_escolhas - 1; i >= 0; i--)
         for (int k = 0; k < escolha[i].n; k++)
             if (escolha[i].ouro[k] && escolha[i].runa[k] == r) {
@@ -333,24 +370,24 @@ static int contexto(uint8_t *p, int e) { // o que já vale quando este remnant e
     return i;
 }
 static int linha_da_rota(const Painel *q, int i); static int fora_da_rota(int i);
-static int lugar_na_rota(int i, int *n); static void passam_os_outros(int i, uint8_t *p);
+static void passam_os_outros(int i, uint8_t *p);
 static Conselho julgar(const Painel *q, int e, float *v, int *est) { // e = a escolha que já está neste remnant, ou -1
     uint8_t p[N_RUNAS]; int r = contexto(p, e), l;
     for (int i = 0; i < q->n; i++) v[i] = valor_receita(achar_receita(q->l[i].runa, q->l[i].n), &est[i]);
     // Se todos os remnants da ilha têm 5 runas ou mais, o reroll nunca cai para um pequeno: vale insistir também nos de 6.
     int vistos = 0, menor = 99; Regras g = regras;
     for (int i = 0; i < n_escolhas; i++) if (!escolha[i].manual) { vistos++; if (escolha[i].n < menor) menor = escolha[i].n; }
-    base_alta = vistos >= 3 && menor >= 5;
-    if (base_alta && g.reroll_ate < 6) g.reroll_ate = 6;
-    g.sem_rota = r < 0;
+    if (vistos >= 3 && menor >= 5 && g.reroll_ate < 6) g.reroll_ate = 6;
+    g.sem_rota = r < 0; if (r >= 0) g.depois = depois_na_rota(&rota_feita.p, &rota_feita.r, r);
     Conselho c = decidir(q, &g, p, v);
     if (r >= 0 && (l = linha_da_rota(q, r)) >= 0) { c.linha = l; c.v = veredito(&c, &g); } // a rota pesou também o que esta linha dá aos próximos
     if (r < 0 && e >= 0) for (int i = 0; i < q->n; i++) // a que já está gravada só perde por diferença que se note
-        if (mesma(&escolha[e], q->l[i].n, q->l[i].runa) && c.faixa[i] == c.faixa[c.linha] && c.nota[c.linha] - c.nota[i] < 100 * NINHARIA && c.faixa[i] != RECOMPENSA) c.linha = i;
+        if (mesma(&escolha[e], q->l[i].n, q->l[i].runa) && c.faixa[i] == c.faixa[c.linha] && abs(c.nota[c.linha] - c.nota[i]) < 100 * NINHARIA && c.faixa[i] != RECOMPENSA) c.linha = i;
     if (r >= 0 && c.linha >= 0 && !fora_da_rota(r)) { // com a rota, o lugar nela decide; recompensa do filtro para cima fica sempre
-        uint8_t outros[N_RUNAS]; int n, o = lugar_na_rota(r, &n); passam_os_outros(r, outros);
-        if (c.faixa[c.linha] != RECOMPENSA && pede_reroll(q, &g, c.casas, o, n, p, outros)) c.v = REROLL; else if (c.v == REROLL) c.v = NEUTRO;
+        uint8_t outros[N_RUNAS]; int n = rota_feita.r.nrem, o = rota_feita.r.ordem[r]; passam_os_outros(r, outros);
+        if (pede_reroll(q, &g, c.casas, o, n, p, outros)) c.v = REROLL; else if (c.v == REROLL) c.v = NEUTRO;
     }
+    for (int i = 0; i < q->n; i++) if (c.v == REROLL && c.faixa[i] >= TEM_SEMPRE) c.v = NEUTRO; // alguma linha do filtro ou com nível 6 novo: não pede reroll
     if (c.v == REROLL && ((e >= 0 && escolha[e].trava == TRAVADA) || (r >= 0 && fora_da_rota(r)))) c.v = NEUTRO; // só se ainda dá
     return c;
 }
@@ -453,7 +490,7 @@ static void acompanhar(const Barra *b, int n, int completa) {
 }
 
 static int fotografar_parte(int x, int y, int w, int h);
-static void seguir(void) { // só um recorte em volta de cada barra conhecida
+static void seguir(void) { ONDE(320); // só um recorte em volta de cada barra conhecida
     Barra todas[MAX_BARRAS]; int n = 0;
     RECT c; GetClientRect(jogo, &c);
     if (!foto_h || c.bottom != foto_h || foto_w < c.right) return;
@@ -528,6 +565,7 @@ static void esquecer_rota(void) { // ilha nova, ou o desenho dos ícones recome�
     if (contorno.votos && calculando) contorno_iniciar(&contorno); // a conta da rota ainda lê
     else soltar_contorno(); // devolve 8 MB; a próxima foto do mapa pede de novo
     free(tinta); tinta = NULL;
+    recado[0] = 0; // era da rota que acabou
 }
 static int minhas_janelas(int (*f)[4], int larg) { // onde a foto mostra a mim mesmo, em px; e o minimapa
     int n = 0; POINT o = {0, 0}; ClientToScreen(jogo, &o);
@@ -541,7 +579,7 @@ static int minhas_janelas(int (*f)[4], int larg) { // onde a foto mostra a mim m
 }
 // Uma foto do mapa aberto: soma o contorno da ilha e procura o detonador. Sem pedido de rota, só guarda o
 // contorno de cada pedaço novo do mapa, numa foto que já foi tirada para as runas. O detonador é guardado assim que aparece, até trocar de ilha.
-static void aprender_ilha(const Imagem *im) {
+static void aprender_ilha(const Imagem *im) { ONDE(430);
     static DWORD det_vez; static unsigned faixa; static float ux, uy; float s = foto_h / 1080.f; int pedido = quer_rota || medir_ate;
     if (!contorno.votos && !contorno_iniciar(&contorno)) { soltar_contorno(); return; } // faltou memória para um dos três: tenta na próxima
     if (quer_rota && (int)(quer_ate - GetTickCount()) > 11880) return; // as etiquetas acabaram de sumir: espera sair da tela
@@ -589,7 +627,7 @@ static void ver_arrasto(const Imagem *im) { // na mesma foto dos ícones
         if (hypotf(arr_x, arr_y) < 3 * s) arr_x = arr_y = 0;
     }
 }
-static void ler_mapa(const Imagem *im) { // tela inteira: aprende ícones novos
+static void ler_mapa(const Imagem *im) { ONDE(410); // tela inteira: aprende ícones novos
     // Leva a posição para o instante da foto; comparar com outro instante daria um tranco na etiqueta.
     float dt = (float)(segundos(medido) - segundos(foto_hora));
     if (mapa_aberto && dt > 0 && dt < .5f) { des_x += vel_x * dt; des_y += vel_y * dt; medido = foto_hora; }
@@ -631,8 +669,6 @@ static void lembrar_explosivos(const Imagem *im) {
     memoria_icones(&postos, (const float (*)[2])e, n);
 }
 static int fotografar(int w); static int fotografar_parte(int x, int y, int w, int h);
-// Segue o mapa olhando só um quadradinho em volta de um ícone conhecido, e estima a velocidade: entre uma medida e
-// outra a etiqueta anda junto, em vez de correr atrás. Devolve 1 se o mapa está andando.
 static double segundos(LARGE_INTEGER de) {
     static LARGE_INTEGER f; LARGE_INTEGER t;
     if (!f.QuadPart) QueryPerformanceFrequency(&f);
@@ -653,7 +689,9 @@ static int ler_mapa_ja(int larg) { // a tela inteira; devolve 1 se o mapa está 
     if (!andando) vel_x = vel_y = 0;
     return andando;
 }
-static int seguir_mapa(int larg) {
+// Segue o mapa olhando só um quadradinho em volta de um ícone conhecido, e estima a velocidade: entre uma medida e
+// outra a etiqueta anda junto, em vez de correr atrás. Devolve 1 se o mapa está andando.
+static int seguir_mapa(int larg) { ONDE(420);
     static int guia = -1;
     float dt = (float)segundos(medido), px_ = des_x, py_ = des_y;
     if (dt < .5f) { px_ += vel_x * dt; py_ += vel_y * dt; } // onde o mapa deve estar agora
@@ -693,7 +731,7 @@ static int seguir_mapa(int larg) {
     return andando;
 }
 static Barra pintada[MAX_MAPA]; // o que o desenho da rota já escreveu em cima de cada remnant
-static COLORREF aro_pintado[MAX_MAPA]; static int marca[MAX_MAPA]; static void repintar_rota(void); static int gravada(const Barra *b, const Opcao *o);
+static COLORREF aro_pintado[MAX_MAPA]; static int marca[MAX_MAPA]; static int gravada(const Barra *b, const Opcao *o);
 static int tirar_do_mapa(const Barra *f) { // esta escolha foi desfeita. 0 = há dois altares com ela, e não sei qual: fica como está
     int k = -1;
     for (int j = 0; j < n_mapa; j++) if (iguais(&mapa[j].info, f)) { if (k >= 0) return 0; k = j; }
@@ -710,7 +748,7 @@ static int icone_da_barra(const Barra *b, int larg, float ax, float ay, float *m
 }
 // Um ícone coberto em parte (baú no mapa) não passa na procura normal. Se uma barra aponta um lugar sem ícone nenhum,
 // olho ali por meio ícone. Sem nada à vista não invento: com o mapa arrastado sem eu ver, o lugar estaria errado.
-static void achar_cobertos(const Imagem *im) {
+static void achar_cobertos(const Imagem *im) { ONDE(450);
     if (!mapa_aberto) return;
     int certo = arr_visto && hypotf(des_x - arr_des[0], des_y - arr_des[1]) < foto_h / 360.f, nf = -1, fora[MAX_MAPA + 3][4];
     for (int s = 0; s < n_seguidas && n_mapa < MAX_MAPA; s++) {
@@ -802,7 +840,7 @@ static int ligar_livre(Seguida *s, int larg, int certo) { // prende as opções 
     int novo = !m->op.n; m->id = s->id;
     return juntar(&m->op, &s->lista) | novo;
 }
-static void ligar_mapa(int larg) { // qual ícone é o de cada barra na tela
+static void ligar_mapa(int larg) { ONDE(440); // qual ícone é o de cada barra na tela
     if (!mapa_aberto) return;
     static unsigned visto; int novos = 0, certo = arr_visto && hypotf(des_x - arr_des[0], des_y - arr_des[1]) < foto_h / 360.f; // andou depois da foto do X: posso ser eu andando ou o mapa arrastado
     for (int s = 0; s < n_seguidas; s++) {
@@ -889,7 +927,7 @@ static int livre_na_rota(void) { // o lugar na lista da rota do altar sem escolh
     if (livre_id && rota_ligada && rota_feita.ok) for (int i = 0; i < rota_feita.p.nr; i++) { const NoMapa *m = &mapa[rota_feita.idx[i]]; if (rota_feita.p.era[i] < 0 && !m->info.n && m->op.n && m->id == livre_id) return i; }
     return -1;
 }
-static void ligar_painel(void) {
+static void ligar_painel(void) { ONDE(330);
     linha_escolhida = atual = -1; palpite = livre_id = 0;
     float livre = sem_escolha();
     for (int parte = 0; parte < 2; parte++) // primeiro barra igual à linha; depois barra meio tapada, com 3 runas ou mais
@@ -898,6 +936,7 @@ static void ligar_painel(void) {
                 const Linha *l = &painel.l[i]; const Barra *b = seguida[j].firme.n ? &seguida[j].firme : &seguida[j].lida;
                 if (parte ? b->n < 3 || b->n >= l->n || !contem(l->n, l->runa, b->n, b->runa) : b->n != l->n || memcmp(b->runa, l->runa, b->n * sizeof(int))) continue;
                 if (longe_de_mim(&seguida[j].lida) > livre) continue; // o painel é do que está ao seu lado
+                if (!legivel(l)) continue; // com runa não reconhecida, não anota
                 if (!parte) dourar(b->n, b->ouro);
                 ligar_a(anotar(l->n, l->runa, l->ouro, parte ? achar(b->n, b->runa) : -1), i);
                 return;
@@ -912,7 +951,7 @@ static void ligar_painel(void) {
         for (int q = 0; q < painel.n; q++) { int ruim = 0; for (int z = 0; z < painel.l[q].n; z++) ruim |= painel.l[q].runa[z] < 0; lidas += !ruim; bate += na_lista(&a->lista, painel.l[q].n, painel.l[q].runa) < a->lista.n; }
         if (a->lista.n && bate * 4 < lidas * 3) continue; // as opções dele são outras; uma linha pode ser lida errado
         for (int j = 0; mapa_aberto && j < n_mapa; j++) if (mapa[j].info.n && mesma(a, mapa[j].info.n, mapa[j].info.runa)) d = hypotf(mapa[j].x + des_x - c.right / 2.f - arr_x, mapa[j].y + des_y - c.bottom * .4815f - arr_y);
-        iguais_ = d == melhor; if (d < melhor) { melhor = d; e_ = e; i_ = i; }
+        if (d < melhor) { melhor = d; e_ = e; i_ = i; iguais_ = 0; } else if (d == melhor) iguais_ = 1;
         break;
     }
     if (e_ >= 0 && !iguais_) { palpite = 1; dourar(escolha[e_].n, escolha[e_].ouro); ligar_a(e_, i_); }
@@ -938,12 +977,12 @@ static int caber(int w, int h) { // o bitmap só cresce até o que cada foto ped
     if (w * h > dib_w * dib_h / 2) dib_uso = GetTickCount();
     return 1;
 }
-static int fotografar(int w) {
+static int fotografar(int w) { ONDE(210);
     RECT r; POINT o = {0, 0};
     GetClientRect(jogo, &r); ClientToScreen(jogo, &o);
     if (r.bottom < 600) return 0;
     if (w > r.right) w = r.right;
-    if (r.bottom != foto_h) { painel.lado = 0; aberto = 0; foto_w = 0; foto_h = r.bottom; soltar_foto(); }
+    if (r.bottom != foto_h) { painel.lado = 0; aberto = 0; foto_w = 0; foto_h = r.bottom; soltar_foto(); n_mapa = mapa_aberto = 0; esquecer_rota(); } // o que está em px é da resolução antiga
     if (w > foto_w) foto_w = w;
 #ifdef VIGIA
     Imagem q;
@@ -952,16 +991,17 @@ static int fotografar(int w) {
         return w;
     }
 #endif
-    if (!caber(w, foto_h)) { foto_w = foto_h = 0; return 0; }
+    if (!caber(w, foto_h)) { reg_erro(10, "screen capture: no memory for the image"); foto_w = 0; return 0; }
     foto_px = dib_px; foto_passo = dib_w * 4;
     HDC d = GetDC(NULL);
     QueryPerformanceCounter(&foto_hora);
     BOOL ok = BitBlt(foto_dc, 0, 0, w, foto_h, d, o.x, o.y, SRCCOPY);
     ReleaseDC(NULL, d);
     GdiFlush();
+    if (!ok) reg_erro(10, "screen capture failed");
     return ok ? w : 0;
 }
-static int fotografar_parte(int x, int y, int w, int h) { // foto_px fica como se fosse a foto inteira, mas só este pedaço vale
+static int fotografar_parte(int x, int y, int w, int h) { ONDE(220); // foto_px fica como se fosse a foto inteira, mas só este pedaço vale
 #ifdef VIGIA
     Imagem q;
     if (quadro_do_jogo(jogo, &q) && x >= 0 && y >= 0 && x + w <= q.w && y + h <= q.h) { foto_px = (uint8_t *)q.px; foto_passo = q.passo; return 1; }
@@ -985,13 +1025,14 @@ static void lembrar_tamanho(void) {
     char t[64], h[16]; int l, x;
     snprintf(h, sizeof h, "%d", foto_h);
     GetPrivateProfileStringA("tamanho", h, "", t, sizeof t, ini);
-    if (sscanf(t, "%d %d", &l, &x) == 2) { painel.lado = l / 1000.f; painel.x0 = x / 1000.f; }
+    float a = foto_h * 50.f / 1440; // ini editado ou corrompido: fora do que procurar() mede, lia fora da foto
+    if (sscanf(t, "%d %d", &l, &x) == 2 && l > 650 * a && l < 1350 * a && x >= 0) { painel.lado = l / 1000.f; painel.x0 = x / 1000.f; }
 }
 
 static void mostrar_etiquetas(void); static int medir_sozinho(const Imagem *im); static void ler_lista(const Imagem *im);
 static int quer_completa, quer_ja; // pedir a tela inteira; ler de novo já, sem esperar o próximo tique
 static unsigned vez; static int so_painel; // so_painel = o vigia viu o painel abrir: a tela inteira fica para a próxima vez
-static void olhar(void) { // uma leitura
+static void olhar(void) { ONDE(310); // uma leitura
     static uint32_t anterior; static int confirmado;
     RECT c; GetClientRect(jogo, &c);
     // A tela inteira só serve para achar barras novas, então vai uma vez a cada três; as conhecidas são do watcher.
@@ -1048,20 +1089,21 @@ static void olhar(void) { // uma leitura
 // ---------- área atual ----------
 static void usar_atlas(void);
 static int atlas_vale(void);
-static void ler_area(void) {
+static void ler_area(void) { ONDE(710);
     static HWND conhecido; static wchar_t arq[MAX_PATH]; static LONGLONG pos = -1; static char instancia[160];
     if (jogo != conhecido) {
-        conhecido = jogo; tem_log = 0; pos = -1;
+        conhecido = NULL; tem_log = 0; pos = -1; // só guardo a janela depois de achar o Client.txt: se falhar, tento de novo
         DWORD pid = 0, n = MAX_PATH;
         GetWindowThreadProcessId(jogo, &pid);
         HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid); // só o caminho do programa
-        if (!p) return;
+        if (!p) { reg_erro(20, "cannot find the game folder"); return; }
         BOOL ok = QueryFullProcessImageNameW(p, 0, arq, &n);
         CloseHandle(p);
         wchar_t *b = ok ? wcsrchr(arq, L'\\') : NULL;
         if (!b || b - arq > MAX_PATH - 20) return;
         wcscpy(b, L"\\logs\\Client.txt");
         tem_log = GetFileAttributesW(arq) != INVALID_FILE_ATTRIBUTES;
+        if (tem_log) conhecido = jogo; else reg_erro(20, "Client.txt not found");
     }
     if (!tem_log) return;
     HANDLE f = CreateFileW(arq, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
@@ -1078,7 +1120,10 @@ static void ler_area(void) {
             char *fim = strrchr(b, '\n'), *ult = NULL; // linha pela metade fica para a próxima
             if (fim) {
                 *fim = 0; pos += fim - b + 1;
-                for (char *q = b; (q = strstr(q, "Generating level ")); q++) ult = q;
+                for (char *q = b; (q = strstr(q, "Generating level ")); q++) { // só a linha do próprio jogo: num chat o 1º "]" é seguido do nome
+                    char *ini_ = q; while (ini_ > b && ini_[-1] != '\n') ini_--;
+                    if (q - ini_ >= 2 && q[-1] == ' ' && strchr(ini_, ']') == q - 2) ult = q;
+                }
             }
             int nivel; char area[96]; unsigned long long semente;
             if (ult && sscanf(ult, "Generating level %d area \"%95[^\"]\" with seed %llu", &nivel, area, &semente) == 3) {
@@ -1117,15 +1162,15 @@ static COLORREF mistura(COLORREF a, COLORREF b, int p) { // p% de a, o resto de 
 static const wchar_t *nome(int r) { static wchar_t n[4][24]; static int i; i = (i + 1) & 3; mbstowcs(n[i], nome_runa[r], 24); return n[i]; }
 
 enum { RUNAS = 1, OPCOES, GUIA }; // config; GUIA = o guia de primeiro uso
-enum { LARG = 340, LARG_CONF = 560, TOPO = 32, AVISO = 58, CHIP_A = 22, RUNA_A = 23 };
+enum { LARG = 340, LARG_CONF = 640, TOPO = 32, AVISO = 58, CHIP_A = 22, RUNA_A = 23 };
 static int largura(void) { return config == RUNAS ? LARG_CONF : LARG; }
-#define VERSAO L"1.1.0" // o número da versão fica só aqui
+#define VERSAO L"1.2.0" // o número da versão fica só aqui
 // Atualização pelo GitHub: procura ao abrir e pelo botão; baixar e trocar o exe, só pelo clique em Atualizar.
 #include "atualizar.h"
 enum { SEM_ATUALIZACAO, NA_MAIS_NOVA, HA_VERSAO_NOVA, NAO_VERIFICOU };
 static int atualizacao = SEM_ATUALIZACAO; static wchar_t versao_nova[24];
 enum { M_VERSAO = WM_APP + 3, M_BAIXOU };
-static int atu_ocupado, atu_falhou; static Release atu_release; static HANDLE unico; // unico = só um programa aberto
+static int atu_ocupado, atu_falhou, atu_desistiu; static Release atu_release; static HANDLE unico; // unico = só um programa aberto
 static wchar_t atu_exe[MAX_PATH], atu_novo[MAX_PATH], atu_velho[MAX_PATH];
 static int aba; // aba aberta nas Opções
 enum { ABA_MAPA, ABA_PRECOS, ABA_ROTA, ABA_PROGRAMA };
@@ -1171,13 +1216,13 @@ static RECT botao_rota(int i) { // gerar, apagar
     return i ? cp(LARG - 106, base_rota(), 98, 26) : cp(8, base_rota(), LARG - 118, 26);
 }
 static RECT botao_det(void) { return cp(8, tamanho == ESSENCIAL ? TOPO + 30 + (aviso_rota() ? 20 : 0) : base_rota() + 74, LARG - 16, 26); } // só aparece quando a rota falhou por não ver o detonador
-enum { COL_L = (LARG_CONF - 16 - 4 * 6) / 5 };
+enum { COL_L = (LARG_CONF - 16 - 5 * 6) / 6 };
 static RECT runa_config(int c, int i) { return cp(8 + c * (COL_L + 6), base_config() + 60 + i * (RUNA_A + 2), COL_L, RUNA_A); }
 enum { GUIA_A = TOPO + 228 };
 static RECT botao_guia(void) { return cp(10, GUIA_A - 34, LARG - 20, 26); }
 static int altura(void) {
     if (!config) return tamanho == INTEIRO ? base_config() - 2 : base_config();
-    if (config == OPCOES) return (int[]){254, 240, 290, 252}[aba] + (aba == ABA_PROGRAMA && atualizacao ? 48 : 0);
+    if (config == OPCOES) return (int[]){254, 240, 290, 272}[aba] + (aba == ABA_PROGRAMA && atualizacao ? 48 : 0);
     if (config == GUIA) return GUIA_A;
     int m = 0;
     for (int c = 0; c < N_CATEGORIAS; c++) if (tam[c] > m) m = tam[c];
@@ -1189,11 +1234,13 @@ static RECT botao_zerar(void) { return cp(largura() - 100, TOPO + AVISO - 2, 92,
 static RECT botao_aba(int i) { return cp(8 + i * 82, TOPO + 2, 78, 26); }
 static RECT botao_idioma(int i) { return cp(10 + i * 162, 92, 158, 24); } // português, inglês
 static RECT botao_versao(void) { return cp(172, 130, 158, 24); } // procurar ou instalar atualização
-static RECT botao_pasta(void) { return cp(10, atualizacao ? 204 : 156, 320, 24); } // abrir a pasta de dados
+static RECT botao_pasta(void) { return cp(10, atualizacao ? 204 : 156, 158, 24); } // abrir a pasta de dados
+static RECT botao_relatorio(void) { return cp(172, atualizacao ? 204 : 156, 158, 24); } // copiar o registro de erros
+static ULONGLONG copiado_ate;
 static RECT botao_restaurar(void) { return cp(LARG_CONF - 188, altura() - 32, 180, 24); } // Runas
 static RECT botao_ajuste(int i, int mais) { // tamanho e transparência do painel
     if (aba != ABA_PROGRAMA) return (RECT){0};
-    return cp(mais ? 306 : 202, (atualizacao ? 236 : 188) + i * 28, 24, 24);
+    return cp(mais ? 306 : 202, (atualizacao ? 256 : 208) + i * 28, 24, 24);
 }
 static RECT botao_faixa(void) { return cp(largura() - 108, TOPO + 4, 98, 24); } // Atualizar, na faixa do Refúgio
 static RECT botao_preco(void) { return cp(largura() - 108, TOPO + 4 + faixa_versao(), 98, 24); }
@@ -1212,20 +1259,30 @@ static const struct { int aba, y, w, n; const wchar_t *t[2][3]; } escolher[N_ESC
 static RECT botao_escolher(int e, int k) { return escolher[e].aba == aba ? cp(330 - escolher[e].w * (escolher[e].n - k), escolher[e].y, escolher[e].w, 24) : (RECT){0}; }
 static int escolhido(int e) { return e == E_ETIQUETAS ? usar_mapa : e == E_RUNAS ? com_icone : e == E_RUMORES ? usar_rumores : e == E_MOEDA ? (int)moeda : modo_rota - ROTA_OPTIMAL; }
 
-// "Rage + Rebirth": o que a linha passa a propagar. As que já propagam ficam de fora, ou entre parênteses se só houver elas.
-static void douradas(const Linha *l, const uint8_t *ja, wchar_t *s) { // "Rage + Rebirth | Oath já propaga, não acumula"
+// "Rage + Rebirth": o que a linha passa a propagar. As que já propagam vão depois de " | ", com "já propaga, não acumula".
+// Nível 6 (Opulent) sem ouro não passa adiante, mas vale no próprio Vestígio se ainda não propaga (ja_aqui): "Rage, Opulent vale aqui".
+static void douradas(const Linha *l, const uint8_t *ja, const uint8_t *ja_aqui, wchar_t *s) { // "Rage + Rebirth | Oath já propaga, não acumula"
     int novas = 0, velhas = 0;
     s[0] = 0;
-    for (int passo = 0; passo < 2; passo++)
+    for (int passo = 0; passo < 2; passo++) {
+        for (int k = 0; passo && k < l->n; k++) { // entre as novas e as velhas
+            int r = l->runa[k], ja_dita = 0;
+            if (l->ouro[k] || r < 0 || regras.categoria[r] != SEMPRE || ja_aqui[r]) continue;
+            for (int j = 0; j < l->n; j++) ja_dita |= l->runa[j] == r && (l->ouro[j] || j < k);
+            if (ja_dita) continue;
+            if (s[0]) wcscat(s, L", ");
+            wcscat(s, nome(r)); wcscat(s, T(L" vale aqui", L" counts here"));
+        }
         for (int k = 0; k < l->n; k++) {
             int r = l->runa[k];
-            if (!l->ouro[k] || r < 0 || repetida(&regras, ja, r) != passo) continue;
+            if (!l->ouro[k] || r < 0 || ja[r] != passo) continue;
             int *n = passo ? &velhas : &novas;
-            wcscat(s, *n ? L" + " : passo && novas ? L" | " : L"");
+            wcscat(s, *n ? L" + " : passo && s[0] ? L" | " : L"");
             wcscat(s, nome(r));
             if (!passo && ja[r]) wcscat(s, T(L" (já propaga)", L" (already propagating)")); // Opulent repetida
             ++*n;
         }
+    }
     if (velhas) wcscat(s, !com_rota ? velhas > 1 ? T(L" repetem outro Vestígio", L" repeat another Remnant") : T(L" repete outro Vestígio", L" repeats another Remnant") : velhas > 1 ? T(L" já propagam, não acumulam", L" already propagate, no stacking") : T(L" já propaga, não acumula", L" already propagates, no stacking"));
     if (!s[0]) wcscpy(s, T(L"não propaga", L"does not propagate"));
 }
@@ -1241,12 +1298,12 @@ static COLORREF texto_conselho(wchar_t *a, wchar_t *b) {
         if (!na_ilha && tem_log && !n_escolhas) { wcscpy(a, T(L"Entre em uma Expedição", L"Enter an Expedition")); wcscpy(b, T(L"Os conselhos aparecem na ilha", L"Advice shows up on the island")); return BRANCO; }
         if (!n_escolhas && !remnants_lidos()) { wcscpy(a, T(L"Passe pelos Vestígios", L"Walk past the Remnants")); wcscpy(b, T(L"Com o mapa aberto, para eles serem lidos", L"With the map open, so they can be read")); return cor[NORMAL]; }
         swprintf(a, 96, n == 1 ? T(L"%d Vestígio escolhido", L"%d Remnant chosen") : T(L"%d Vestígios escolhidos", L"%d Remnants chosen"), n);
-        if (busca >= 0) swprintf(b, 160, T(L"Procure: %ls", L"Look for: %ls"), nome(busca)); else wcscpy(b, T(L"Você já tem todas as boas", L"You already have every good one"));
+        if (busca >= 0) swprintf(b, 400, T(L"Procure: %ls", L"Look for: %ls"), nome(busca)); else wcscpy(b, T(L"Você já tem todas as boas", L"You already have every good one"));
         return BRANCO;
     }
-    wchar_t o[160], e[160];
+    wchar_t o[400], e[400];
     contexto(p, atual);
-    douradas(&painel.l[l], p, o);
+    douradas(&painel.l[l], p, p, o);
     wchar_t *corte = wcsstr(o, L" | "); // no menu cabem só as novas; o detalhe vai ao lado da linha
     if (corte) *corte = 0;
     if (conselho.faixa[l] == NADA_NOVO) wcscpy(o, T(L"nada novo", L"nothing new"));
@@ -1259,19 +1316,19 @@ static COLORREF texto_conselho(wchar_t *a, wchar_t *b) {
     }
     if (j >= 0 && j < painel.n) {
         static const uint8_t nenhuma[N_RUNAS];
-        douradas(&painel.l[j], nenhuma, e); // aqui interessa tudo o que ele propaga
+        douradas(&painel.l[j], nenhuma, p, e); // aqui interessa tudo o que ele propaga
         int trava = atual >= 0 && escolha[atual].trava == TRAVADA, presa = trava && !palpite; wchar_t perde[32];
         if (conselho.v == REROLL) {
-            wcscpy(a, T(L"VALE REROLL", L"WORTH A REROLL")); swprintf(b, 160, T(L"%d runas, sem runa boa nova para a rota", L"%d runes, no new good rune for the route"), conselho.casas); return LARANJA;
+            wcscpy(a, T(L"VALE REROLL", L"WORTH A REROLL")); swprintf(b, 400, T(L"%d runas, sem runa boa nova", L"%d runes, no new good rune"), conselho.casas); return LARANJA;
         }
         if (!trava && l != j) { // ainda dá para trocar de graça
             if (vale[l] > 0) escrever_valor(perde, 32, vale[l], vale_est[l]); else wcscpy(perde, L"?");
-            swprintf(a, 160, T(L"TROQUE para a linha %d", L"SWAP to line %d"), l + 1); swprintf(b, 160, L"%ls (%ls)", o, perde); return VERDE;
+            swprintf(a, 160, T(L"TROQUE para a linha %d", L"SWAP to line %d"), l + 1); swprintf(b, 400, L"%ls (%ls)", o, perde); return VERDE;
         }
         swprintf(a, 160, T(L"Já escolhido: %ls", L"Already chosen: %ls"), e);
-        if (conselho.v == GRANDE || conselho.casas >= regras.grande_de) { swprintf(b, 160, T(L"Grande (%d runas): deixe para o final", L"Big (%d runes): leave it for last"), conselho.casas); return VERDE; }
-        if (*premio) { swprintf(b, 160, T(L"%ls. Mantenha", L"%ls. Keep it"), premio); return VERDE; }
-        if (conselho.faixa[j] >= BOA_COM_BANIDA) { wcscpy(b, T(L"Bom. Pode manter", L"Good. You can keep it")); return VERDE; }
+        if (conselho.v == GRANDE || conselho.casas >= regras.grande_de) { swprintf(b, 400, T(L"Grande (%d runas): deixe para o final", L"Big (%d runes): leave it for last"), conselho.casas); return VERDE; }
+        if (*premio) { swprintf(b, 400, T(L"%ls. Mantenha", L"%ls. Keep it"), premio); return VERDE; }
+        if (conselho.faixa[j] >= SEMPRE_REPETIDA) { wcscpy(b, T(L"Bom. Pode manter", L"Good. You can keep it")); return VERDE; }
         wcscpy(b, presa ? T(L"Travado: já levou Verísio Líquido", L"Locked: Liquid Verisium already used") : T(L"Nada bom de novo, mas pode manter", L"Nothing new worth having, but you can keep it"));
         return cor[NORMAL];
     }
@@ -1279,10 +1336,10 @@ static COLORREF texto_conselho(wchar_t *a, wchar_t *b) {
     switch (conselho.v) {
     case PEGAR: swprintf(a, 160, T(L"PEGUE a linha %d", L"TAKE line %d"), l + 1); wcscpy(b, *premio ? premio : o); break;
     case GRANDE: swprintf(a, 160, T(L"GRANDE (%d runas): linha %d", L"BIG (%d runes): line %d"), conselho.casas, l + 1); wcscpy(b, T(L"Deixe para o final, sem reroll", L"Leave it for last, no reroll")); break;
-    case REROLL: wcscpy(a, T(L"VALE REROLL", L"WORTH A REROLL")); swprintf(b, 160, T(L"Melhor opção: linha %d, %ls", L"Best option: line %d, %ls"), l + 1, o); return LARANJA;
-    default: swprintf(a, 160, T(L"Melhor opção: linha %d", L"Best option: line %d"), l + 1); swprintf(b, 160, T(L"%ls. Nada bom de novo.", L"%ls. Nothing good and new."), o); return cor[NORMAL];
+    case REROLL: wcscpy(a, T(L"VALE REROLL", L"WORTH A REROLL")); swprintf(b, 400, T(L"Melhor opção: linha %d, %ls", L"Best option: line %d, %ls"), l + 1, o); return LARANJA;
+    default: swprintf(a, 160, T(L"Melhor opção: linha %d", L"Best option: line %d"), l + 1); swprintf(b, 400, T(L"%ls. Nada bom de novo.", L"%ls. Nothing good and new."), o); return cor[NORMAL];
     }
-    if (ban >= 0) { swprintf(e, 160, *premio ? T(L"%ls. Cuidado: %ls", L"%ls. Careful: %ls") : T(L"%lsCuidado: %ls também propaga", L"%lsCareful: %ls propagates too"), premio, nome(ban)); wcscpy(b, e); }
+    if (ban >= 0) { swprintf(e, 400, *premio ? T(L"%ls. Cuidado: %ls", L"%ls. Careful: %ls") : T(L"%lsCuidado: %ls também propaga", L"%lsCareful: %ls propagates too"), premio, nome(ban)); wcscpy(b, e); }
     return VERDE;
 }
 
@@ -1298,7 +1355,7 @@ static void chip_na_tela(HDC dc, RECT q, int r) { // no painel: fundo escuro, le
     bloco(dc, f, L"", cor[regras.categoria[r]], 0, 0);
     bloco(dc, q, nome(r), APAGADA, mistura(natural(r), RGB(255, 255, 255), 70), DT_CENTER);
 }
-// Nas listas. Cor = a da runa no jogo; faixa cinza ou vermelha na lateral = indesejada ou banida.
+// Nas listas. Cor = a da runa no jogo; faixa cinza ou vermelha na lateral = nível 2 ou 1.
 static void runa_na_tela(HDC dc, RECT q, int r, int acesa) {
     bloco(dc, q, nome(r), acesa ? natural(r) : r == pega ? RGB(80, 80, 92) : APAGADA, acesa ? 0 : natural(r), DT_CENTER);
     int c = regras.categoria[r];
@@ -1316,11 +1373,10 @@ static void mudar_filtro(int mais) { // anda para o próximo valor redondo da mo
     if (mais) { for (int i = 0; i < 10; i++) if (v[moeda][i] > filtro * 1.001f) { filtro = v[moeda][i]; return; } }
     else for (int i = 9; i >= 0; i--) if (v[moeda][i] < filtro * .999f) { filtro = v[moeda][i]; return; }
 }
-static void repintar_rota(void);
 static void filtro_mudou(void) { aplicar_filtro(); repintar_rota(); if (aberto) avaliar(); mudancas++; mostrar_etiquetas(); InvalidateRect(avisos, NULL, FALSE); salvar(); }
 enum { M_ROTA = WM_APP + 2 };
-static void pesos(float *w) { for (int r = 0; r < N_RUNAS; r++) w[r] = peso_runa(&regras, r); }
-static DWORD WINAPI tarefa_rota(void *u) { // `contorno` pode ganhar votos enquanto isto lê: um ponto a mais ou a menos não muda o chão
+static void pesos(Pedido *p) { p->chaos_div = regras.chaos_div; for (int r = 0; r < N_RUNAS; r++) { p->peso[r] = peso_runa(&regras, r); p->chaos[r] = CHAOS_NIVEL[regras.categoria[r]]; } }
+static DWORD WINAPI tarefa_rota(void *u) { ONDE(510); // `contorno` pode ganhar votos enquanto isto lê: um ponto a mais ou a menos não muda o chão
     Resultado *q = u; Chao c; float sem[MAX_REM + 1][2] = {{q->det[0], q->det[1]}};
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     for (int i = 0; i < q->p.nr; i++) { sem[i + 1][0] = q->p.r[i].x; sem[i + 1][1] = q->p.r[i].y; }
@@ -1330,6 +1386,10 @@ static DWORD WINAPI tarefa_rota(void *u) { // `contorno` pode ganhar votos enqua
 }
 static int remnants_lidos(void) { int n = 0; for (int j = 0; j < n_mapa; j++) n += mapa[j].info.n || mapa[j].op.n; return n; }
 static int faltam_ler(void) { return n_mapa - remnants_lidos(); } // ícones de que não sei nem a escolha nem as opções
+static int coberto(float x, float y) { // um explosivo já posto pega o que está em (x, y)?
+    for (int j = 0; j < postos.n; j++) if (dist_chao(postos.e[j].x, postos.e[j].y, x, y) <= RAIO_BASE * area_pct / 100) return 1;
+    return 0;
+}
 // De onde a rota parte e com quantos explosivos: o número em cima do botão do jogo. Com algum já posto, continua do último; sem saber qual foi, não calcula.
 enum { EXP_LER = 1, EXP_VER, EXP_MEIO, EXP_ORDEM };
 static int partida(const Imagem *im, Resultado *q) { // 0 = ainda não dá, e falta_exp diz por quê
@@ -1345,21 +1405,42 @@ static int partida(const Imagem *im, Resultado *q) { // 0 = ainda não dá, e fa
     u = ultimo_posto(&postos, p->det_x, p->det_y, CORDA_BASE * alc_pct / 100);
     if (u < 0) { falta_exp = u == -2 ? EXP_ORDEM : EXP_VER; return 0; }
     p->det_x = postos.e[u].x; p->det_y = postos.e[u].y; p->max_exp = restam > MAX_EXP ? MAX_EXP : restam; q->postos = k;
-    for (int i = 0; i < p->nr; i++) for (int j = 0; j < postos.n; j++) if (dist_chao(postos.e[j].x, postos.e[j].y, p->r[i].x, p->r[i].y) <= RAIO_BASE * area_pct / 100) p->ja |= 1 << i;
+    for (int i = 0; i < p->nr; i++) if (coberto(p->r[i].x, p->r[i].y)) p->ja |= 1 << i;
     return 1;
 }
+static uint64_t runas_douradas(const NoMapa *m) { // sem escolha ainda: as douradas de qualquer linha dele
+    uint64_t d = 0;
+    for (int k = 0; k < m->info.n; k++) if (m->info.ouro[k] && m->info.runa[k] >= 0) d |= 1ull << m->info.runa[k];
+    for (int q = 0; !m->info.n && q < m->op.n; q++) for (int k = 0; k < m->op.l[q].n; k++) if (m->op.l[q].ouro[k] && m->op.l[q].runa[k] >= 0) d |= 1ull << m->op.l[q].runa[k];
+    return d;
+}
+// Com mais que MAX_REM: 2 = já pego que leva runa dourada aos outros (o mínimo deles), 1 = a pegar, 0 = já pego que só entra se sobrar vaga.
+static void vagas_rota(int *classe, float s) {
+    uint64_t falta = 0;
+    for (int j = 0; j < n_mapa; j++) {
+        classe[j] = n_mapa <= MAX_REM || !coberto(mapa[j].x / s, mapa[j].y / s);
+        if (!classe[j]) falta |= runas_douradas(&mapa[j]);
+    }
+    for (int com = 1; com >= 0; com--) for (;;) { // primeiro os de linha já escolhida
+        int m = -1, mais = 0;
+        for (int j = 0; j < n_mapa; j++) if (!classe[j] && !!mapa[j].info.n == com) { int c = __builtin_popcountll(runas_douradas(&mapa[j]) & falta); if (c > mais) { mais = c; m = j; } }
+        if (m < 0) break;
+        classe[m] = 2; falta &= ~runas_douradas(&mapa[m]);
+    }
+}
 static void falta_rota(wchar_t *q);
-static void pedir_rota(const Imagem *im) { // só depois do botão; espera até ter visto o que falta
+static void pedir_rota(const Imagem *im) { ONDE(520); // só depois do botão; espera até ter visto o que falta
     if (!quer_rota || !det_ok || contorno.quadros < 2 || fotos_pedido < 2 || !remnants_lidos() || calculando) return;
     Resultado *q = calloc(1, sizeof *q); Pedido *p = q ? &q->p : NULL; float s = foto_h / 1080.f;
     if (!q) return;
-    int usado[MAX_MAPA] = {0};
-    for (p->nr = 0; p->nr < MAX_REM;) { // se houver mais que o limite, ficam os de recompensa mais cara e depois os maiores
-        int m = -1, e; float mv = -1;
+    int usado[MAX_MAPA] = {0}, classe[MAX_MAPA];
+    vagas_rota(classe, s);
+    for (p->nr = 0; p->nr < MAX_REM;) { // se houver mais que o limite, ficam os ainda por pegar, de recompensa mais cara e depois os maiores
+        int m = -1, e, mc = -1; float mv = -1;
         for (int j = 0; j < n_mapa; j++) if (!usado[j]) {
             const Barra *b = &mapa[j].info; const Painel *t = &mapa[j].op; float v = b->n ? valor_receita(achar_receita(b->runa, b->n), &e) : 0, k = (v > 0 ? v * 100 : 0) + b->n;
             for (int q = 0; !b->n && q < t->n; q++) if (legivel(&t->l[q])) { v = valor_receita(achar_receita(t->l[q].runa, t->l[q].n), &e); k = fmaxf(k, (v > 0 ? v * 100 : 0) + t->l[q].n); } // sem escolha: pela melhor linha
-            if (k > 0 && k > mv) { mv = k; m = j; }
+            if (k > 0 && (classe[j] > mc || (classe[j] == mc && k > mv))) { mc = classe[j]; mv = k; m = j; }
         }
         if (m < 0) break;
         usado[m] = 1; q->idx[p->nr] = m;
@@ -1383,7 +1464,7 @@ static void pedir_rota(const Imagem *im) { // só depois do botão; espera até 
     }
     q->det[0] = p->det_x = det_u[0]; q->det[1] = p->det_y = det_u[1]; p->max_exp = max_exp; p->rush = modo_rota == ROTA_RUSH; p->filtro = regras.div_min;
     p->alcance = CORDA_BASE * .985f * alc_pct / 100; p->raio = RAIO_BASE * .95f * area_pct / 100; // folga para colocar à mão
-    q->s = s; pesos(p->peso);
+    q->s = s; pesos(p);
     if (!partida(im, q)) {
         free(q);
         if (falta_exp == EXP_MEIO || falta_exp == EXP_ORDEM) { quer_rota = 0; falta_rota(recado); mostrar_etiquetas(); } // esperar não resolve
@@ -1435,7 +1516,6 @@ static int rota_antes(int i, uint8_t *p) { // só o que estoura antes dele
     for (int j = 0; j < f->p.nr; j++) if (j != i && ((f->p.ja >> j & 1) || (f->r.ordem[j] && f->r.ordem[j] < o))) { n++; for (int k = 0; k < f->p.r[j].n; k++) if (f->p.r[j].ouro[k] && f->p.r[j].runa[k] >= 0) p[f->p.r[j].runa[k]] = 1; }
     return n;
 }
-static int lugar_na_rota(int i, int *n) { *n = rota_feita.r.nrem; return rota_feita.r.ordem[i]; }
 static int travado(int i) { const Barra *b = &mapa[rota_feita.idx[i]].info; int e = achar(b->n, b->runa); return e >= 0 && escolha[e].trava == TRAVADA; }
 // Dois com a mesma runa: fica o travado, senão o maior, senão o que estoura antes, que é o que mais pesa na rota. Os do fim não
 // contam: a runa deles não chega a ninguém. Marca em p o que os que ficam na frente do i já passam.
@@ -1491,7 +1571,7 @@ static int explosivos_mudaram(const Resultado *q) {
     if (IsWindow(jogo) && GetForegroundWindow() == jogo && GetClientRect(jogo, &c) && (l = fotografar(c.right)) != 0) { Imagem im = {foto_px, l, foto_h, foto_passo}; restam = ler_contagem(&im, (float)foto_h, &seta); }
     return exp_mudou || (restam >= 0 && (restam != q->restam || !seta != !q->seta));
 }
-static void receber_rota(Resultado *q) {
+static void receber_rota(Resultado *q) { ONDE(530);
     calculando = 0;
     if (quer_rota && explosivos_mudaram(q)) { quer_rota = 0; wcscpy(recado, T(L"Os explosivos mudaram: gere de novo", L"Explosives changed: generate again")); mostrar_etiquetas(); InvalidateRect(tela, NULL, FALSE); }
     else if (det_ok && q->det[0] == det_u[0] && q->det[1] == det_u[1] && quer_rota) { // senão a ilha mudou no meio da conta
@@ -1570,7 +1650,7 @@ static int medir_foto(const Imagem *im, float *raio, float *corda) { // raio e c
     *corda = hypotf(x - (det_u[0] * s + enc_x - im->w / 2.f) / s, y - ((det_u[1] * s + enc_y) / s - 520) / K_CHAO); // jogador = meio do mapa
     return arcos;
 }
-static void medir(void) {
+static void medir(void) { ONDE(360);
     RECT c; GetClientRect(jogo, &c); int w = fotografar(c.right);
     if (!w) return;
     Imagem im = {foto_px, w, foto_h, foto_passo}; float r, a;
@@ -1578,6 +1658,7 @@ static void medir(void) {
     if (medir_foto(&im, &r, &a) < 6) return;
     if (fabsf(r - med_raio) > .01f * r) { med_raio = r; return; } // vale quando se repete
     area_pct = (int)(r / RAIO_BASE * 100 + .5f); rota_velha = 1;
+    area_pct = area_pct < 50 ? 50 : area_pct > 250 ? 250 : area_pct;
     if (a <= 0) { wcscpy(med_texto, a < -1 ? T(L"Raio medido. Aponte mais longe do detonador", L"Radius measured. Aim farther from the Detonator") : a < 0 ? T(L"Raio medido. Para o alcance, tire os explosivos", L"Radius measured. For range, remove the explosives") : T(L"Raio medido. Abra o mapa com o detonador à vista", L"Radius measured. Open the map with the Detonator in view")); return; }
     if (fabsf(a - med_corda) > 1) { med_corda = a; return; }
     alc_pct = (int)(a / CORDA_DET * 100 + .5f);
@@ -1610,7 +1691,7 @@ static int tem_circulo(const Imagem *im) { // olha um pixel a cada 16: o círcul
     for (int y = 0; y < im->h; y += 4) for (int x = 0; x < im->w; x += 4) { const uint8_t *q = im->px + (size_t)y * im->passo + x * 4; int v = q[1] >= 171 && q[1] - q[0] >= 71 && q[1] - q[2] >= 71; for (int i = 0; i < nf && v; i++) v = !(x >= fora[i][0] && x < fora[i][2] && y >= fora[i][1] && y < fora[i][3]); n += v; }
     return n > 60;
 }
-static void olhar_atlas(void) { // no refúgio: guarda os afixos do último mapa cuja janela de abrir apareceu
+static void olhar_atlas(void) { ONDE(350); // no refúgio: guarda os afixos do último mapa cuja janela de abrir apareceu
     RECT c; GetClientRect(jogo, &c); int x, w, a, r;
     if (!foto_h || foto_h != c.bottom) return; // olhar() acabou de fotografar; se não deu, fica para a próxima
     w = foto_h / 9; x = c.right / 2 - w / 2;
@@ -1626,7 +1707,7 @@ static void usar_atlas(void) { // ilha nova
     corda_lida = area_lida = vale; atlas_quando = 0;
     alc_pct = 100 + (vale ? atlas_corda : 0); area_pct = 100 + (vale ? atlas_area : 0);
 }
-static int medir_sozinho(const Imagem *im) {
+static int medir_sozinho(const Imagem *im) { ONDE(360);
     static float r0, a0; float r, a;
     if (medir_ate || !mapa_aberto || !tem_circulo(im) || medir_foto(im, &r, &a) < 8) { r0 = a0 = 0; return 0; }
     int ar = fabsf(r - r0) < .01f * r && !area_lida ? por_cento(r, RAIO_BASE) : 0, co = a > 0 && fabsf(a - a0) < 1 && !corda_lida && no_meio(im) ? por_cento(a, CORDA_DET) : 0, falta = r0 <= 0 || (a > 0 && a0 <= 0), mudou = 0;
@@ -1636,18 +1717,18 @@ static int medir_sozinho(const Imagem *im) {
     if (mudou) afixo_mudou();
     return falta;
 }
-// O botão de preços nunca funciona com o jogador num mapa: só no refúgio, na cidade ou com o jogo fechado.
+// Nem o botão nem a busca automática funcionam com o jogador num mapa: só no refúgio, na cidade ou com o jogo fechado.
 static int pode_atualizar(void) { return !baixando && (no_refugio || !IsWindow(jogo)) && time(NULL) - precos.quando >= ESPERA; }
 // Como os preços: nunca com o jogador num mapa.
 static int pode_trocar(void) { return (no_refugio && !na_ilha) || !IsWindow(jogo); }
-static DWORD WINAPI tarefa_versao(void *h) {
+static DWORD WINAPI tarefa_versao(void *h) { ONDE(820);
     char atual[16]; snprintf(atual, sizeof atual, "%ls", VERSAO);
     Release *r = malloc(sizeof *r); int q = r ? atu_procurar(atual, r) : -1;
     if (q != 1) { free(r); r = NULL; }
     if (!PostMessageW((HWND)h, M_VERSAO, (WPARAM)q, (LPARAM)r)) free(r);
     return 0;
 }
-static DWORD WINAPI tarefa_baixar(void *h) {
+static DWORD WINAPI tarefa_baixar(void *h) { ONDE(830);
     Release r = atu_release;
     PostMessageW((HWND)h, M_BAIXOU, (WPARAM)atu_baixar(&r, atu_novo), 0);
     return 0;
@@ -1660,23 +1741,25 @@ static int em_segundo_plano(LPTHREAD_START_ROUTINE f, HWND h) {
 static void procurar_versao(HWND h) { if (!atu_ocupado && em_segundo_plano(tarefa_versao, h)) atu_ocupado = 1; }
 static void atualizar_programa(HWND h) {
     if (atu_ocupado || atualizacao != HA_VERSAO_NOVA || !pode_trocar()) return;
-    atu_falhou = 0;
+    atu_falhou = atu_desistiu = 0;
     if (em_segundo_plano(tarefa_baixar, h)) atu_ocupado = 2; else atu_falhou = 1;
 }
 static void nomes_da_troca(void) { // o download vai para a pasta de dados; o exe anterior só pode ser renomeado dentro do mesmo disco
-    GetModuleFileNameW(NULL, atu_exe, MAX_PATH - 40);
+    GetModuleFileNameW(NULL, atu_exe, MAX_PATH);
     juntar_nome(atu_novo, pasta_dados, L"\\ExpeditionOverlay-novo.exe");
     juntar_nome(atu_velho, pasta_exe, L"ExpeditionOverlay-velho.exe");
 }
 // O download conferiu: troca o exe e abre o novo. Se o jogador já saiu do Refúgio ou algo falhar, fica tudo como estava.
-static void instalar_versao(HWND h, int baixou) {
+static void instalar_versao(HWND h, int baixou) { ONDE(840);
     atu_ocupado = 0;
-    if (!baixou) { atu_falhou = 1; return; }
-    if (!pode_trocar() || !_wcsicmp(atu_exe, atu_novo) || !_wcsicmp(atu_exe, atu_velho)) { DeleteFileW(atu_novo); return; }
+    if (!baixou) { atu_falhou = 1; reg_erro(50, "update download failed"); return; }
+    if (atu_desistiu || !pode_trocar() || !_wcsicmp(atu_exe, atu_novo) || !_wcsicmp(atu_exe, atu_velho)) { DeleteFileW(atu_novo); return; }
     salvar();
     if (unico) CloseHandle(unico); // senão o novo acha que já há um aberto
     unico = NULL;
+    reg_fechar(); // a versão nova abre antes de esta sair
     if (atu_trocar(atu_exe, atu_novo, atu_velho)) { DestroyWindow(h); return; }
+    reg_reabrir(); reg_erro(50, "update could not replace the program");
     unico = CreateMutexW(NULL, FALSE, L"ExpeditionOverlay");
     DeleteFileW(atu_novo); atu_falhou = 1;
 }
@@ -1758,19 +1841,20 @@ static void desenhar_opcoes(HDC dc) {
         ROTULO(70, 138, T(L"Mostrar valores em", L"Show values in"), BRANCO);
         desenhar_escolher(dc, E_MOEDA, 1);
         ROTULO(passo_y[0], 188, T(L"Filtro: a partir de", L"Filter: from"), BRANCO);
-        escrever_valor(q, 96, regras.div_min, 0);
+        escrever_valor(q, 96, filtro * taxa(moeda) / taxa(DIVINE), 0); // sem o .999 de div_min
         bloco(dc, cp(228, passo_y[0], 76, 24), q, FUNDO, cor[SEMPRE], DT_CENTER);
         DICA(130, T(L"Recompensa desse valor ou mais passa na frente", L"Rewards worth this or more come first"), FRACO);
+        DICA(146, T(L"(nível 6 pode passar, até 25% menos)", L"(tier 6 may win, up to 25% less)"), FRACO);
         ROTULO(166, 198, T(L"Preços das recompensas", L"Reward prices"), BRANCO);
         bloco(dc, botao_opcao(0), T(L"Atualizar preços", L"Refresh prices"), pode ? cor[NORMAL] : APAGADA, pode ? 0 : FRACO, DT_CENTER);
         texto_preco(q); DICA(194, q, falhou ? LARANJA : FRACO);
-        DICA(214, T(L"Só atualiza no Refúgio ou com o jogo fechado", L"Updates only in Hideout or with game closed"), FRACO);
+        DICA(214, T(L"Botão: só no Refúgio ou com jogo fechado", L"Button: only in Hideout or game closed"), FRACO);
     } else if (aba == ABA_ROTA) {
         const wchar_t *np[4] = {0, T(L"Explosivos", L"Explosives"), T(L"Alcance de posicionamento", L"Explosive Placement Range"), T(L"Raio do explosivo", L"Explosive Radius")};
         const int vp[4] = {0, max_exp, alc_pct, area_pct};
         ROTULO(70, 138, T(L"Tipo de rota", L"Route type"), BRANCO);
         desenhar_escolher(dc, E_ROTA, 1);
-        DICA(96, modo_rota == ROTA_OPTIMAL ? T(L"Melhor total, com os grandes no final", L"Best total, big ones last") : T(L"As recompensas mais caras primeiro", L"Most valuable rewards first"), FRACO);
+        DICA(96, modo_rota == ROTA_OPTIMAL ? T(L"Melhor total", L"Best total") : T(L"As recompensas mais caras primeiro", L"Most valuable rewards first"), FRACO);
         DICA(126, T(L"Lido do jogo. Mude só se estiver errado:", L"Read from the game. Change only if wrong:"), cor[NORMAL]);
         for (int i = 1; i < 4; i++) {
             ROTULO(passo_y[i], 188, np[i], BRANCO);
@@ -1796,8 +1880,10 @@ static void desenhar_opcoes(HDC dc) {
             DICA(180, T(L"Também procura sozinho toda vez que abre", L"Also checks by itself every time it opens"), FRACO);
         }
         bloco(dc, botao_pasta(), T(L"Abrir pasta de dados", L"Open data folder"), APAGADA, BRANCO, DT_CENTER);
+        bloco(dc, botao_relatorio(), GetTickCount64() < copiado_ate ? T(L"Copiado!", L"Copied!") : T(L"Copiar relatório", L"Copy error report"), GetTickCount64() < copiado_ate ? VERDE : APAGADA, GetTickCount64() < copiado_ate ? 0 : BRANCO, DT_CENTER);
+        DICA(atualizacao ? 232 : 184, T(L"O antivírus pode fechar ou apagar o programa", L"Antivirus can close or delete this app"), FRACO);
         for (int i = 0; i < 2; i++) {
-            int y = (atualizacao ? 236 : 188) + i * 28;
+            int y = (atualizacao ? 256 : 208) + i * 28;
             ROTULO(y, 188, i ? T(L"Transparência do painel", L"Panel transparency") : T(L"Tamanho do painel", L"Panel size"), BRANCO);
             swprintf(q, 96, !i && esc_p < esc * painel_pct / 100 - .001f ? T(L"%d%% (máx.)", L"%d%% (max)") : L"%d%%", i ? transp : painel_pct); bloco(dc, cp(228, y, 76, 24), q, FUNDO, BRANCO, DT_CENTER);
             for (int k = 0; k < 2; k++) bloco(dc, botao_ajuste(i, k), k ? L"+" : L"\x2212", APAGADA, BRANCO, DT_CENTER);
@@ -1843,7 +1929,7 @@ static void desenhar_barra(HDC dc) {
     }
     bloco(dc, botao(0), L"X", APAGADA, BRANCO, DT_CENTER);
 }
-static void desenhar(HWND h) {
+static void desenhar(HWND h) { ONDE(610);
     PAINTSTRUCT ps; RECT t; GetClientRect(h, &t);
     HDC d = BeginPaint(h, &ps), dc = CreateCompatibleDC(d);
     HBITMAP b = CreateCompatibleBitmap(d, t.right, t.bottom), velho = SelectObject(dc, b);
@@ -1851,7 +1937,7 @@ static void desenhar(HWND h) {
     SelectObject(dc, fonte_p);
     int L = largura();
     desenhar_barra(dc);
-    wchar_t a[180], s[180];
+    wchar_t a[180], s[400];
     if (config == OPCOES) desenhar_opcoes(dc);
     else if (config == GUIA) desenhar_guia(dc);
     else if (tamanho != INTEIRO) {} // tamanhos reduzidos: só as barras (e as listas, se abertas)
@@ -1888,10 +1974,10 @@ static void desenhar(HWND h) {
     if (config == RUNAS) {
         uint8_t p[N_RUNAS]; propagando(p, -1);
         int y = base_config();
-        bloco(dc, cp(10, y, L - 20, 18), T(L"Arraste para mudar de lista ou de prioridade. Clique para marcar como já propagando.", L"Drag to change list or priority. Click to mark as already propagating."), FUNDO, FRACO, DT_LEFT);
+        bloco(dc, cp(10, y, L - 20, 18), T(L"Arraste para mudar o nível da runa. Clique para marcar como já propagando.", L"Drag to change a rune's level. Click to mark as already propagating."), FUNDO, FRACO, DT_LEFT);
         for (int k = 0; k < N_CATEGORIAS; k++) {
-            static const wchar_t *o_que[2][N_CATEGORIAS] = {{L"Pega primeiro", L"Vale muito", L"Vale pouco", L"Tanto faz", L"Evita e avisa"},
-                {L"Top priority", L"Worth a lot", L"Small bonus", L"Ignored", L"Avoid, warns"}};
+            static const wchar_t *o_que[2][N_CATEGORIAS] = {{L"Pega primeiro", L"Vale muito", L"Vale bem", L"Vale pouco", L"Quase nada", L"Pesa contra"},
+                {L"Top priority", L"Worth a lot", L"Worth it", L"Small bonus", L"Almost nothing", L"Counts against"}};
             bloco(dc, cp(8 + k * (COL_L + 6), y + 20, COL_L, 20), titulo[ingles][k], FUNDO, cor[k], DT_CENTER);
             bloco(dc, cp(8 + k * (COL_L + 6), y + 39, COL_L, 18), o_que[!!ingles][k], FUNDO, FRACO, DT_CENTER);
             for (int i = 0; i < tam[k]; i++) {
@@ -1915,15 +2001,22 @@ static void desenhar(HWND h) {
 // Um aviso nunca fica em cima de uma barra: se ela estiver no caminho, ele vai para depois dela.
 static int desviar(int y1, int y2, int larg) {
     int x = 0, x0 = (int)(painel.x0 + painel.lado * 15.8f);
-    for (int j = 0; j < n_seguidas; j++) {
-        const Barra *b = &seguida[j].lida;
-        float a = foto_h * .038f; // b->x, b->y = canto do primeiro círculo
-        int e = (int)(b->x - a * 1.4f) - x0, d = (int)(b->x + (b->casas - 1) * foto_h * .0526f + a * 2.4f) - x0;
-        if (y2 > b->y - a * .3f && y1 < b->y + a * 1.3f && x < d && x + larg > e) x = d + px(4);
+    for (int antes = -1; antes != x;) { // ao sair de uma barra pode cair em outra que já passou na lista
+        antes = x;
+        for (int j = 0; j < n_seguidas; j++) {
+            const Barra *b = &seguida[j].lida;
+            float a = foto_h * .038f; // b->x, b->y = canto do primeiro círculo
+            int e = (int)(b->x - a * 1.4f) - x0, d = (int)(b->x + (b->casas - 1) * foto_h * .0526f + a * 2.4f) - x0;
+            if (y2 > b->y - a * .3f && y1 < b->y + a * 1.3f && x < d && x + larg > e) x = d + px(4);
+        }
     }
     return x;
 }
-static void desenhar_avisos(HWND h) { // ao lado de cada linha do painel
+static int nivel_boa(const Linha *l, const uint8_t *ja) { // a cor da linha é a do melhor nível novo: 5 roxo, 4 verde-água
+    for (int k = 0; k < l->n; k++) if (l->runa[k] >= 0 && l->ouro[k] && !ja[l->runa[k]] && regras.categoria[l->runa[k]] == OTIMA) return OTIMA;
+    return BOA;
+}
+static void desenhar_avisos(HWND h) { ONDE(620); // ao lado de cada linha do painel
     PAINTSTRUCT ps; RECT t; GetClientRect(h, &t);
     HDC dc = BeginPaint(h, &ps);
     bloco(dc, t, L"", CHAVE, 0, 0);
@@ -1931,17 +2024,17 @@ static void desenhar_avisos(HWND h) { // ao lado de cada linha do painel
     uint8_t ja[N_RUNAS];
     contexto(ja, atual);
     for (int i = 0; i < painel.n; i++) {
-        wchar_t s[230], q[160];
+        wchar_t s[470], q[400];
         int m = i == conselho.linha, minha = i == linha_escolhida, ja_tem = linha_escolhida >= 0, trava = ja_tem && atual >= 0 && escolha[atual].trava == TRAVADA, presa = trava && !palpite;
         if (ja_tem && !minha && !m) continue; // já escolhido: só interessam a escolha e qual era a melhor
-        douradas(&painel.l[i], ja, q);
+        douradas(&painel.l[i], ja, ja, q);
         wchar_t v[32] = L"";
         if (vale[i] > 0) escrever_valor(v, 32, vale[i], vale_est[i]);
         int cara = conselho.faixa[i] == RECOMPENSA; // cara: o valor vem na frente
         if (!m && !minha && !wcscmp(q, T(L"não propaga", L"does not propagate"))) wcscpy(s, *v ? v : L"\x2013"); // basta o valor
-        else swprintf(s, 230, L"%ls%ls%ls%ls%ls%ls", minha ? presa ? T(L"TRAVADA: ", L"LOCKED: ") : m ? T(L"ESCOLHIDA, a melhor: ", L"CHOSEN, the best: ") : T(L"ESCOLHIDA: ", L"CHOSEN: ") : m ? presa ? T(L"A melhor era: ", L"The best was: ") : ja_tem ? conselho.v == REROLL || trava ? T(L"MELHOR: ", L"BEST: ") : T(L"TROQUE: ", L"SWAP: ") : conselho.v == PEGAR ? T(L"PEGUE: ", L"TAKE: ") : T(L"MELHOR: ", L"BEST: ") : L"", cara ? v : L"", cara ? L" | " : L"", q, !cara && *v ? L" \x00B7 " : L"", !cara ? v : L"");
+        else swprintf(s, 470, L"%ls%ls%ls%ls%ls%ls", minha ? presa ? T(L"TRAVADA: ", L"LOCKED: ") : m ? T(L"ESCOLHIDA, a melhor: ", L"CHOSEN, the best: ") : T(L"ESCOLHIDA: ", L"CHOSEN: ") : m ? presa ? T(L"A melhor era: ", L"The best was: ") : ja_tem ? conselho.v == REROLL || trava ? T(L"MELHOR: ", L"BEST: ") : T(L"TROQUE: ", L"SWAP: ") : conselho.v == PEGAR ? T(L"PEGUE: ", L"TAKE: ") : T(L"MELHOR: ", L"BEST: ") : L"", cara ? v : L"", cara ? L" | " : L"", q, !cara && *v ? L" \x00B7 " : L"", !cara ? v : L"");
         int f = conselho.faixa[i];
-        COLORREF c = f == SO_BANIDA || f == BOA_COM_BANIDA ? cor[BANIDA] : f == RECOMPENSA || f == TEM_SEMPRE || f == SEMPRE_REPETIDA ? cor[SEMPRE] : f == BOA_NOVA ? cor[BOA] : f == NORMAL_NOVA ? cor[NORMAL] : FRACO;
+        COLORREF c = conselho.banida[i] >= 0 ? cor[BANIDA] : f == RECOMPENSA || f == TEM_SEMPRE || f == SEMPRE_REPETIDA ? cor[SEMPRE] : f == BOA_NOVA ? cor[nivel_boa(&painel.l[i], ja)] : f == NORMAL_NOVA ? cor[NORMAL] : FRACO;
         SIZE z; GetTextExtentPoint32W(dc, s, (int)wcslen(s), &z);
         int num = px(17), larg = num + z.cx + px(9), y = (int)(painel.l[i].y + painel.lado * .5f) - px(12), x = desviar(y, y + px(24), larg);
         int cheia = m ? minha || !presa : minha && presa, verde = conselho.v != REROLL && (ja_tem || conselho.v == PEGAR || conselho.v == GRANDE);
@@ -1982,18 +2075,18 @@ static int texto_etiqueta(HDC dc, const Barra *b, int pinta) { // pinta = largur
     if (aro) { HBRUSH h = CreateSolidBrush(aro); RECT r = {0, 0, pinta, alt_etiqueta()}; for (int k = 0; k < px(2); k++) { FrameRect(dc, &r, h); InflateRect(&r, -1, -1); } DeleteObject(h); }
     return x;
 }
-static void desenhar_etiqueta(HWND h, int j) {
+static void desenhar_etiqueta(HWND h, int j) { ONDE(630);
     PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
     SetBkMode(dc, TRANSPARENT);
     RECT t; GetClientRect(h, &t); texto_etiqueta(dc, &mapa[j].info, t.right);
     EndPaint(h, &ps);
 }
-static void mostrar_etiquetas(void) {
+static void mostrar_etiquetas(void) { ONDE(630);
     static struct { int x, y, w, on; Barra info; COLORREF aro; } antes[MAX_MAPA];
     static int modo = -1; static float escala;
-    static int m_ = -1; static float f_;
-    int refaz = modo != com_icone || escala != esc || m_ != moeda || f_ != regras.div_min;
-    m_ = moeda; f_ = regras.div_min;
+    static int m_ = -1, i_ = -1; static float f_;
+    int refaz = modo != com_icone || escala != esc || m_ != moeda || f_ != regras.div_min || i_ != ingles;
+    i_ = ingles; m_ = moeda; f_ = regras.div_min;
     modo = com_icone; escala = esc;
     int frente = com_mapa() && mapa_aberto && IsWindow(jogo) && GetForegroundWindow() == jogo;
     POINT o = {0, 0};
@@ -2048,7 +2141,6 @@ static void criar_fontes(void) {
     fonte_grande_p = CreateFontW(-pp(18), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
 }
 static void opacidade(void) { SetLayeredWindowAttributes(tela, 0, (BYTE)(240 * (100 - transp) / 100), LWA_ALPHA); }
-// A interface acompanha a resolução do jogo: mesma proporção e mesmo lugar em qualquer tela.
 // Põe a janela no lugar escolhido, com o tamanho de agora, sem sair da tela do jogo (sem o jogo, do monitor).
 static void posicionar(void) {
     RECT a, c; POINT o = {0, 0};
@@ -2067,6 +2159,7 @@ static void posicionar(void) {
     if (y < a.top) y = a.top;
     SetWindowPos(tela, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
 }
+// A interface acompanha a resolução do jogo: mesma proporção e mesmo lugar em qualquer tela.
 static void ajustar_tela(void) {
     static RECT antes; static POINT o_antes;
     RECT c; POINT o = {0, 0};
@@ -2098,7 +2191,7 @@ static void atualizar(void) {
     if (ver) {
         POINT o = {(int)(painel.x0 + painel.lado * 15.8f), 0};
         ClientToScreen(jogo, &o);
-        uint32_t s = assinatura(&painel) ^ (uint32_t)painel.l[0].y * 31 ^ (uint32_t)conselho.linha * 977 ^ (uint32_t)n_escolhas * 7919 ^ (uint32_t)(linha_escolhida + 1) * 15485863 ^ (uint32_t)conselho.v * 611953 ^ (uint32_t)o.x << 16;
+        uint32_t s = assinatura(&painel) ^ (uint32_t)painel.l[0].y * 31 ^ (uint32_t)conselho.linha * 977 ^ (uint32_t)n_escolhas * 7919 ^ (uint32_t)(linha_escolhida + 1) * 15485863 ^ (uint32_t)conselho.v * 611953 ^ (uint32_t)o.x << 16 ^ (uint32_t)mudancas * 2654435761u;
         for (int j = 0; j < n_seguidas; j++) s = s * 31 + (uint32_t)(seguida[j].lida.x / 4 * 8191 + seguida[j].lida.y / 4);
         SetWindowPos(avisos, HWND_TOPMOST, o.x, o.y, (int)(foto_h * 1.1f), foto_h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         if (s != visto) InvalidateRect(avisos, NULL, FALSE);
@@ -2164,7 +2257,8 @@ static void depois_de_olhar(HWND h, int era, unsigned tinha) {
 
 static void viu_guia(void) { if (config == GUIA) WritePrivateProfileStringA("regras", "guia", "1", ini); } // saiu do guia pela bandeja
 enum { MB_MOSTRAR = 1, MB_RUNAS, MB_OPCOES, MB_SAIR };
-static void comando_bandeja(HWND h, int c) {
+static NOTIFYICONDATAW ic; // o ícone perto do relógio
+static void comando_bandeja(HWND h, int c) { ONDE(920);
     if (c == MB_SAIR) { DestroyWindow(h); return; }
     if (!c) return;
     if (escondido()) { detonado = 0; ajustar_ritmo(h); }
@@ -2178,7 +2272,7 @@ static void comando_bandeja(HWND h, int c) {
     }
     atualizar();
 }
-static void menu_bandeja(HWND h) {
+static void menu_bandeja(HWND h) { ONDE(910);
     HMENU m = CreatePopupMenu();
     if (!m) return;
     AppendMenuW(m, MF_STRING, MB_MOSTRAR, T(L"Mostrar", L"Show"));
@@ -2202,6 +2296,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         break;
     }
     if (h == janela_rota && h) return m == WM_NCHITTEST ? HTTRANSPARENT : DefWindowProcW(h, m, w, l);
+    static UINT barra_nova; if (!barra_nova) barra_nova = RegisterWindowMessageW(L"TaskbarCreated");
+    if (m == barra_nova && h == tela) { Shell_NotifyIconW(NIM_ADD, &ic); return 0; } // o Explorer reiniciou: o ícone some
     switch (m) {
     case WM_PAINT: if (h == janela_rumor) { ru_desenhar(h); return 0; } h == avisos ? desenhar_avisos(h) : desenhar(h); return 0;
     case WM_ERASEBKGND: return 1;
@@ -2229,6 +2325,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             ajustar_vigia(h);
 #endif
             soltar_foto_parada();
+            if (precos_na_hora() && pode_atualizar()) baixar_precos(h);
             if (detonado && !na_ilha && !calculando) soltar_contorno(); // já não há rota a fazer
             ajustar_rumores(h);
             atualizar();
@@ -2295,7 +2392,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_LBUTTONDOWN: {
-        RECT x = botao(0), o = botao(1), g = botao(2), z = botao_zerar(), o2 = botao_opcao(0), o5 = botao_opcao(1), r0 = botao_rota(0), r1 = botao_rota(1), rd = botao_det(), rp = botao_preco(), rf = botao_faixa(), rv = botao_versao(), rd_ = botao_pasta(), i0 = botao_idioma(0), i1 = botao_idioma(1); int passo_i = -1, passo_m = 0, muda = -1, para = 0;
+        RECT rl, x = botao(0), o = botao(1), g = botao(2), z = botao_zerar(), o2 = botao_opcao(0), o5 = botao_opcao(1), r0 = botao_rota(0), r1 = botao_rota(1), rd = botao_det(), rp = botao_preco(), rf = botao_faixa(), rv = botao_versao(), rd_ = botao_pasta(), i0 = botao_idioma(0), i1 = botao_idioma(1); int passo_i = -1, passo_m = 0, muda = -1, para = 0;
         for (int e = 0; config == OPCOES && e < N_ESCOLHER; e++) for (int k = 0; k < escolher[e].n; k++) { RECT b = botao_escolher(e, k); if (PtInRect(&b, p) && k != escolhido(e)) { muda = e; para = k; } }
         for (int i = 0; i < 4; i++) for (int k = 0; k < 2; k++) { RECT b = botao_passo(i, k); if (config == OPCOES && PtInRect(&b, p)) { passo_i = i; passo_m = k; } }
         if (PtInRect(&x, p)) { DestroyWindow(h); return 0; }
@@ -2325,6 +2422,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (config == OPCOES && na_ilha && PtInRect(&o5, p)) { med_raio = med_corda = 0; medir_ate = GetTickCount() + 20000; wcscpy(med_texto, T(L"Pegue o explosivo e aponte longe do detonador", L"Hold an explosive and aim far from the Detonator")); SetTimer(h, T_MEDIR, 500, NULL); }
         else if (config == OPCOES && aba == ABA_PROGRAMA && (PtInRect(&i0, p) || PtInRect(&i1, p))) { ingles = PtInRect(&i1, p) != 0; med_texto[0] = recado[0] = 0; repintar_rota(); mostrar_etiquetas(); InvalidateRect(avisos, NULL, FALSE); InvalidateRect(janela_rumor, NULL, FALSE); salvar(); }
         else if (painel_a_vista && faixa_versao() && PtInRect(&rf, p)) atualizar_programa(h);
+        else if (config == OPCOES && aba == ABA_PROGRAMA && (rl = botao_relatorio(), PtInRect(&rl, p))) { if (reg_copiar(h)) copiado_ate = GetTickCount64() + 3000; }
         else if (config == OPCOES && aba == ABA_PROGRAMA && PtInRect(&rd_, p)) ShellExecuteW(NULL, L"open", pasta_dados, NULL, NULL, SW_SHOWNORMAL);
         else if (config == OPCOES && aba == ABA_PROGRAMA && atualizacao && PtInRect(&rv, p)) { if (atualizacao == HA_VERSAO_NOVA) atualizar_programa(h); else procurar_versao(h); }
         else if (painel_a_vista && refugio() && PtInRect(&rp, p)) { if (pode_atualizar()) baixar_precos(tela); }
@@ -2334,11 +2432,11 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (config == OPCOES && PtInRect(&o2, p)) { if (pode_atualizar()) baixar_precos(tela); }
         else if (muda == E_MOEDA) { filtro *= taxa(moeda); moeda = para; filtro /= taxa(moeda); filtro_mudou(); } // converte o filtro junto
         else if (!passo_i) { mudar_filtro(passo_m); filtro_mudou(); }
-        else if (passo_i > 0) { mudar_passo(passo_i, passo_m); rota_velha = 1; salvar(); }
+        else if (passo_i > 0) { mudar_passo(passo_i, passo_m); if (passo_i == 2) corda_lida = 2; if (passo_i == 3) area_lida = 2; rota_velha = 1; salvar(); } // à mão vale mais que a leitura
         else if (muda == E_ROTA) { modo_rota = ROTA_OPTIMAL + para; rota_velha = 1; salvar(); }
         else if (muda == E_RUMORES) { usar_rumores = para; ajustar_rumores(h); salvar(); }
         else if (muda == E_RUNAS) { com_icone = para; mostrar_etiquetas(); salvar(); }
-        else if (painel_a_vista && !refugio() && !parado() && PtInRect(&z, p)) { zerar(); for (int j = 0; j < n_mapa; j++) mapa[j].info.n = mapa[j].op.n = 0; for (int j = 0; j < n_seguidas; j++) seguida[j].lista.n = 0; }
+        else if (painel_a_vista && !refugio() && !parado() && PtInRect(&z, p)) { zerar(); for (int j = 0; j < n_mapa; j++) mapa[j].info.n = mapa[j].op.n = 0; for (int j = 0; j < n_seguidas; j++) seguida[j].lista.n = 0; apagar_rota(); }
         else {
             int r[N_RUNAS], n = painel_a_vista ? n_chips(r) : 0;
             for (int i = 0; config == OPCOES && i < 4; i++) { RECT q = botao_aba(i); if (PtInRect(&q, p)) aba = i; }
@@ -2375,7 +2473,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case M_ROTA: receber_rota((Resultado *)l); return 0;
     case M_PRECOS:
-        falhou = !l; baixando = 0;
+        falhou = !l; baixando = 0; if (!l) reg_erro(30, "price download failed");
         if (l) { precos = *(Precos *)l; free((void *)l); aplicar_filtro(); repintar_rota(); }
         if (aberto) avaliar();
         InvalidateRect(tela, NULL, FALSE); InvalidateRect(avisos, NULL, FALSE);
@@ -2388,7 +2486,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case M_BAIXOU:
-        if (splash && w) ab_mostrar(T(L"Aplicando atualização", L"Applying update"), .7f);
+        if (splash && w && !atu_desistiu) ab_mostrar(T(L"Aplicando atualização", L"Applying update"), .7f);
         instalar_versao(h, (int)w); if (IsWindow(h)) atualizar(); return 0;
     case M_BANDEJA:
         if (l == WM_RBUTTONUP) { menu_bandeja(h); return 0; }
@@ -2400,6 +2498,20 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_DESTROY: if (h == tela) { salvar(); PostQuitMessage(0); } return 0;
     }
     return DefWindowProcW(h, m, w, l);
+}
+
+#include "registro.h"
+
+// Anota o que está sendo feito, para o registro de erros.
+static LRESULT CALLBACK proc_marcado(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_ENDSESSION && w) reg_fechar(); // desligar ou sair do Windows não é erro
+    DWORD antes = sessao->etapa;
+    sessao->etapa = (DWORD)m << 16 | (m == WM_TIMER ? (DWORD)w & 0xffff : 0);
+    sessao->segundos = (DWORD)((GetTickCount64() - reg_t0) / 1000);
+    if (m == WM_TIMER && w == T_AREA) sessao->gdi = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+    LRESULT r = proc(h, m, w, l);
+    sessao->etapa = antes;
+    return r;
 }
 
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE ant, LPSTR cmd, int mostrar) {
@@ -2414,14 +2526,22 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE ant, LPSTR cmd, int mostrar) {
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
     SetProcessDPIAware();
     HDC d = GetDC(NULL); esc = GetDeviceCaps(d, LOGPIXELSX) / 96.f; ReleaseDC(NULL, d);
+    onde_iniciar();
     preparar_pasta();
+#ifdef VIGIA
+    reg_iniciar(pasta_dados, "avx2");
+#else
+    reg_iniciar(pasta_dados, "basic");
+#endif
     if (GetFileAttributesA(ini) == INVALID_FILE_ATTRIBUTES) WritePrivateProfileStringA("regras", "guia", "0", ini); // primeira vez: quem atualiza já tem o arquivo
     nomes_da_troca(); DeleteFileW(atu_novo); // download que não chegou a ser usado
     limpar_sobras(); // de uma troca feita com o programa aberto
     criar_fontes();
     migrar_idioma();
     char idioma[4]; GetPrivateProfileStringA("regras", "idioma", "en", idioma, sizeof idioma, ini); ingles = _stricmp(idioma, "pt") != 0;
-    lugar_janela = (POINT){(int)GetPrivateProfileIntA("janela", "x", GetSystemMetrics(SM_CXSCREEN) / 2, ini), (int)GetPrivateProfileIntA("janela", "y", 60, ini)};
+    int x = (int)GetPrivateProfileIntA("janela", "x", GetSystemMetrics(SM_CXSCREEN) - px(LARG_CONF) - 20, ini), y = (int)GetPrivateProfileIntA("janela", "y", 60, ini);
+    if (!MonitorFromPoint((POINT){x + 20, y + 10}, MONITOR_DEFAULTTONULL)) x = y = 60;
+    lugar_janela = (POINT){x, y};
     abrindo = 1;
     ab_criar(inst);
     ab_mostrar(T(L"Iniciando o aplicativo", L"Starting the app"), .05f);
@@ -2434,13 +2554,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE ant, LPSTR cmd, int mostrar) {
     carregar();
     if (!GetPrivateProfileIntA("regras", "guia", 1, ini)) config = GUIA; // até você fechar o guia
     alt_tela = GetSystemMetrics(SM_CYSCREEN); criar_fontes(); // agora com o tamanho de painel salvo
-    WNDCLASSW c = {.lpfnWndProc = proc, .hInstance = inst, .lpszClassName = L"ExpeditionOverlay", .hCursor = LoadCursor(NULL, IDC_ARROW)};
+    WNDCLASSW c = {.lpfnWndProc = proc_marcado, .hInstance = inst, .lpszClassName = L"ExpeditionOverlay", .hCursor = LoadCursor(NULL, IDC_ARROW)};
     c.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
     RegisterClassW(&c);
     DWORD ex = WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED;
-    int x = (int)GetPrivateProfileIntA("janela", "x", GetSystemMetrics(SM_CXSCREEN) - px(LARG_CONF) - 20, ini), y = (int)GetPrivateProfileIntA("janela", "y", 60, ini);
-    if (!MonitorFromPoint((POINT){x + 20, y + 10}, MONITOR_DEFAULTTONULL)) x = y = 60;
-    lugar_janela = (POINT){x, y};
     avisos = CreateWindowExW(ex | WS_EX_TRANSPARENT, L"ExpeditionOverlay", L"ExpeditionOverlay avisos", WS_POPUP, 0, 0, 10, 10, NULL, NULL, inst, NULL);
     SetLayeredWindowAttributes(avisos, CHAVE, 0, LWA_COLORKEY);
     janela_rumor = CreateWindowExW(ex | WS_EX_TRANSPARENT, L"ExpeditionOverlay", L"ExpeditionOverlay rumores", WS_POPUP, 0, 0, 10, 10, NULL, NULL, inst, NULL);
@@ -2456,20 +2573,25 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE ant, LPSTR cmd, int mostrar) {
     atu_avisar_que_abriu(); // se esta é uma versão recém-baixada, a anterior pode fechar
     jogo = FindWindowW(NULL, L"Path of Exile 2"); // com o jogo aberto, a abertura não oferece instalar
     procurar_versao(tela); // em outra thread: sem internet, abre igual
-    if (precos_velhos()) baixar_precos(tela); // só aqui: com o programa aberto, nunca sozinho
-    if (!ab_rodar()) return 0;
+    if (jogo) ler_area(); // antes de buscar: saber onde o jogador está
+    if (precos_velhos() && pode_atualizar()) baixar_precos(tela); // já na abertura; depois, a cada 5 minutos pelo T_AREA
+    if (!ab_rodar()) { reg_fechar(); return 0; }
     abrindo = 0;
-    NOTIFYICONDATAW ic = {.cbSize = sizeof ic, .hWnd = tela, .uID = 1, .uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP, .uCallbackMessage = M_BANDEJA,
+    onde_por(0);
+    sessao->etapa = 1; // parado depois da abertura ("idle" no registro)
+    ic = (NOTIFYICONDATAW){.cbSize = sizeof ic, .hWnd = tela, .uID = 1, .uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP, .uCallbackMessage = M_BANDEJA,
                           .hIcon = LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0)};
-    wcscpy(ic.szTip, T(L"ExpeditionOverlay: clique para mostrar ou abrir as listas; botão direito para o menu", L"ExpeditionOverlay: click for the lists, right-click for the menu"));
+    wcscpy(ic.szTip, T(L"ExpeditionOverlay: clique para mostrar ou abrir as Runas; botão direito para o menu", L"ExpeditionOverlay: click to show or open Runes, right-click for the menu"));
     if (sem_dados) { // um aviso no canto da tela, sem travar nada
         ic.uFlags |= NIF_INFO; ic.dwInfoFlags = NIIF_WARNING; wcscpy(ic.szInfoTitle, L"ExpeditionOverlay");
         wcscpy(ic.szInfo, T(L"Não consegui gravar na pasta de dados: as opções podem não ser salvas.", L"Cannot write to the data folder: settings may not be saved."));
     }
     Shell_NotifyIconW(NIM_ADD, &ic);
+    ic.uFlags &= ~NIF_INFO; // o aviso é só uma vez
     SetTimer(tela, T_AREA, 1000, NULL);
     SendMessageW(tela, WM_TIMER, T_AREA, 0);
     for (MSG msg; GetMessageW(&msg, NULL, 0, 0) > 0;) DispatchMessageW(&msg);
     Shell_NotifyIconW(NIM_DELETE, &ic);
+    reg_fechar();
     return 0;
 }
