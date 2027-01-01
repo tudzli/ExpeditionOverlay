@@ -50,19 +50,20 @@ Use **Windowed Fullscreen** (or windowed) mode.
 ### Rune advice
 - Reads the Remnant panel and marks the recommended line, for example `TAKE line N`, `WORTH A REROLL`, `BIG (N runes): line N`, `Best option: line N`, `SWAP to line N`, or `Already chosen: ...`.
 - Labels next to each line show the propagating (golden) runes it passes on and the reward value. It tells you when a rune does not propagate, already propagates (no stacking) or repeats another Remnant.
-- Warns you when a line would also propagate a banned rune, or when a choice is locked because Liquid Verisium was already used.
+- Warns you when a line would also propagate a level 1 (Bad) rune, or when a choice is locked because Liquid Verisium was already used.
 - Keeps track of the runes already propagating on the island. Click one of the "Propagating" chips to remove it, or use **Reset island**.
 
-### Your rune lists
-The **Runes** button opens five lists: **Always, Good, Normal, Unwanted, Banned**. Drag a rune to change its list or its priority, or click it to mark it as already propagating. Defaults:
+### Your rune levels
+The **Runes** button opens six levels, from **6 Excellent** down to **1 Bad**. Drag a rune to change its level or its priority, or click it to mark it as already propagating. Defaults:
 
-| List | Runes |
-|---|---|
-| Always | Opulent |
-| Good | Power, Death, Bond, Soul, Oath, Time, Rebirth |
-| Normal | Wisdom, Fire, Cold, Lightning, Moon, Sky, Earth, Tidal, Momentum, Rage, Ward, Life, Stone, Arcane |
-| Unwanted | Electrocuting, Vision, Tempest, Celestial, Volcanic, Bloodletting |
-| Banned | Toxic, Adaptive, Prismatic, Protective, Cyclonic |
+| Level | Meaning | Runes |
+|---|---|---|
+| 6 Excellent | Take first | Opulent |
+| 5 Great | Worth a lot | Power, Death, Oath |
+| 4 Good | Worth taking | Bond, Time, Soul, Rebirth |
+| 3 Common | Worth little | Wisdom, Fire, Cold, Lightning, Moon, Sky, Earth, Tidal, Momentum, Rage, Stone, Life |
+| 2 Weak | Almost nothing | Ward, Arcane, Electrocuting, Vision, Tempest, Celestial, Volcanic, Bloodletting |
+| 1 Bad | Counts against | Toxic, Adaptive, Prismatic, Protective, Cyclonic |
 
 ### Map labels (on by default)
 With the map open, each known Remnant gets a label with its reward value (`~` = built-in reference price, `?` = unknown), its number of runes (on a green background from 7 up) and its propagating runes (3-letter names or icons). The label gets a gold background when the value reaches your filter, and low values are dimmed.
@@ -153,60 +154,47 @@ The program keeps a short error log, `error-log.txt`, in the data folder (`%LOCA
 
 Everything below is a heuristic: a set of rules chosen to be useful, not a simulation of the game's drops.
 
-### 1. Loot score of a line or Remnant
-```
-base = number of runes           (x 1.6 if it has 7 or more)
-mult = 1 + sum of the weights of the different runes active on it
-score = base x max(0.2, mult)  +  25 x reward value in Divines
-```
-"Active" means the runes already propagating plus the runes of that line. The same rune twice counts once.
+### 1. What each line is worth
+Lines are compared in chaos: the **reward price** plus what the **new runes** on the line are worth. A rune that already propagates adds nothing.
 
-| List | Weight |
-|---|---|
-| Always | +3 |
-| Good | +1 |
-| Normal, first in the list | +0.3 |
-| Normal, others | +0.12 |
-| Unwanted | 0 |
-| Banned | -0.36 |
+| Level | Chaos per rune-slot it covers | Weight in the route score |
+|---|---|---|
+| 6 Excellent | 0.96 | +3 |
+| 5 Great | 0.38 | +1.2 |
+| 4 Good | 0.26 | +0.8 |
+| 3 Common | 0.04 | +0.12 |
+| 2 Weak | 0.02 | +0.05 |
+| 1 Bad | -0.02 | -0.05 |
 
-The order inside a list does not change the weight (except for the first Normal rune); it only breaks ties.
+A golden rune counts on this Remnant and on the ones blown up after it (taken from the route; without a route, 20 rune-slots are assumed, or none for a Remnant with 7 or more runes). A rune that is not golden only counts for level 6, and only on its own Remnant. The number of rune-slots of a Remnant is multiplied by 1.6 when it has 7 or more runes.
 
 ### 2. Which line is recommended on one Remnant
-Lines are first ranked by the best thing they **add** (only golden runes are passed on, and a rune that already propagates adds nothing). From lowest to highest:
+1. If any line has a **reward worth at least your filter**, the most expensive one is chosen.
+2. Otherwise the lines are compared in pairs. Between lines without a new level 6 rune, the runes can make up at most 5 chaos of difference; a line with a new level 6 rune has no such limit.
+3. A line that brings a new level 6 rune is preferred if it costs no more than 25% of the reward, including rewards above your filter.
 
-1. only banned
-2. only unwanted
-3. nothing new
-4. a new Normal rune
-5. maybe good (a repeated good rune, while there is no route yet to say who explodes first)
-6. a good rune together with a banned one
-7. a new Good rune
-8. a new Always rune
-9. **a reward worth at least your filter** (between two of these, the most expensive wins)
-
-Within the same rank, the line with the higher score wins: its loot score plus, for Remnants with fewer than 7 runes, 20 times the weight of what it passes on. If the Remnant has a line with 7 or more runes and no reward above the filter is involved, rank is ignored and the score decides.
+A route keeps the line you already have recorded when the gain from swapping is under 0.5 chaos.
 
 ### 3. When it suggests a reroll
-- Without a route: when the recommended line adds nothing good (ranks 1 to 4) and the Remnant has 5 runes or fewer. If at least 3 Remnants are chosen and all have 5 or more, the limit becomes 6.
-- With a route, it depends on the Remnant's position. Remnants with 7 or more runes are never rerolled.
-  - **Last third of the route** (few are left to inherit): with 4 runes or fewer, reroll if it is the very last one or it offers no new golden Always/Good rune; with 5 runes, reroll if it offers no new Always, Good or first-Normal rune; with 6, keep it.
-  - **Earlier:** reroll if it offers no golden Always/Good rune that the others do not already pass on, and it is either within the limit above or in the first third of the route.
-- Never for a locked Remnant, and a line with a reward above the filter is kept.
+- Without a route: when no line meets your filter or brings a new golden rune of level 4 to 6 (or a new Opulent), and the Remnant has 5 runes or fewer. If at least 3 Remnants are chosen and all have 5 or more, the limit becomes 6.
+- With a route, it depends on the Remnant's position. Remnants with 7 or more runes are never rerolled, and neither is one that offers a level 6 rune you do not have yet.
+  - **Last third of the route** (few are left to inherit): with 4 runes or fewer, reroll if it is the very last one or it offers no new golden rune of level 4 to 6; with 5 runes, reroll if it offers no new rune of level 4 to 6 or the first level 3 rune; with 6, keep it.
+  - **Earlier:** reroll if it offers no golden rune of level 4 to 6 that the others do not already pass on, and it is either within the limit above or in the first third of the route.
+- Never for a locked Remnant.
 
 ### 4. How the route is chosen
 The program reads the icons on the map, learns the shape of the island and the areas it cannot cross, and searches which Remnants to take, in which order and where to put each explosive. It leaves a small safety margin (1.5% on placement range, 5% on blast radius). Candidate routes are compared in this order:
 
 1. **Rewards worth at least your filter** come first (highest total value). Their runes do not matter here.
-2. Then, if some route takes **every Remnant** (those with a golden banned rune do not count), it wins over one that leaves any out.
-3. Then the **total loot score**. A Remnant's score includes the golden runes of all Remnants blown up before it, plus its own. Rewards below the filter add 25 per Divine.
-4. Among routes within **5%** of the best score, the one with more "volume" wins: `runes x (1 + 0.25 x different non-banned runes) + 25 x reward value`. It also picks the best line for each unlocked Remnant, and does not ask for a swap that gains almost nothing.
+2. Then, if some route takes **every Remnant**, it wins over one that leaves any out.
+3. Then the **total route score**. For each Remnant: `rune-slots (x 1.6 if 7+) x max(0.2, 1 + sum of the weights of the different runes active on it)`, where the golden runes of all Remnants blown up before it are active too. Rewards below the filter add about 3 points per chaos.
+4. Among routes within **5%** of the best score, the one with more "volume" wins: `runes x (1 + 0.25 x different runes of level 2 to 6) + reward points`. It also picks the best line for each unlocked Remnant.
 
 There is **no fixed "big ones last" rule**. Big Remnants usually end up late because later Remnants inherit more runes, and a bigger base multiplies them more. That also means the biggest one is not always the very last.
 
 **Reward rush** changes step 1: rewards above the filter are lined up from most to least expensive, each kept only if it still fits in your explosives, and visited in that order. The rest is filled by score.
 
-With more than 16 Remnants, only the 16 with the most expensive rewards, then the most runes, are considered.
+With more than 16 Remnants, only 16 are considered: first the already covered ones needed for their golden runes, then the ones still to be taken (most expensive rewards, then most runes).
 
 ## Known limits
 - Made for **1920x1080** and the default in-game UI scale. Smaller windows are unreliable (see [Requirements](#requirements-set-up-the-game-first)), and nothing is read below 600 pixels of height.
